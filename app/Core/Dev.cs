@@ -10,6 +10,8 @@ namespace Droplet;
 /// <summary>Only active with --dev: runs commands from data/dev.txt so screens can be checked without touching the real desktop.</summary>
 public static class Dev
 {
+    public static uint OnlyPid;                   // for tests: pretend this process owns the only windows
+    public static int CaptureError;                // for tests: pretend Windows refuses to capture the wallpaper
     public const string Signal = @"Local\Droplet.Dev"; public static bool On;
     public static void Mark(string s) { if (On) Log.Write($"{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms {s}"); }
     public static async void Run()
@@ -40,10 +42,18 @@ public static class Dev
                     case "hover": App.DevHover(v); break;
                     case "only": Loop.DevOnly(v); break;
                     case "state": res.Add(App.DevState()); break;
+                    case "taskbar": res.Add(Shell.DevBars(v)); break;
+                    case "full": res.AddRange(WinList.DevFull()); break;
+                    case "capture": CaptureError = v == "" ? 0 : Convert.ToInt32(v, 16); break;
                     case "rebuild": App.DevRebuild(); break;
                     case "pins": res.AddRange(Store.S.Pins!.Select(p => $"{p.Name} | {p.Target.Replace(Store.Dir, "data")} | {p.Aumid} | {p.Exe}")); break;
                     case "dock": res.Add(App.DevDock()); break;
+                    case "pid": OnlyPid = uint.Parse(v); WinList.Update(); break;
+                    case "side": Store.S.DockSide = v; App.PlaceDock(); break;
                     case "who": res.Add($"{Path.GetFileName(v)} -> {Apps.PinFor(null, v)?.Name ?? "(own icon)"}"); break;
+                    case "tray": res.Add(string.Join(" | ", TrayApps.Running().Select(x => $"{x.Name} -> {x.Target}"))); break;
+                    case "desk": App.ToggleSearch(true); res.Add($"desktop {Apps.Desk.Count}, apps {Apps.All.Count}: " + string.Join(" ", Apps.Desk.GroupBy(x => x.Kind).Select(g => g.Key + g.Count()))); break;
+                    case "icons": res.Add(await Icons(v)); break;
                     case "timing": res.Add(Loop.Report()); break;
                     case "shot": Shot(v); break;
                 }
@@ -51,6 +61,13 @@ public static class Dev
             catch (Exception e) { res.Add($"{line}: {e.GetType().Name} {e.Message}"); }
         }
         File.WriteAllLines(Path.Combine(Store.Dir, "dev-out.txt"), res);
+    }
+    /// <summary>Loads every icon once and draws them on one sheet, to spot missing or poor ones.</summary>
+    static async Task<string> Icons(string path)
+    {
+        var all = Apps.All.Concat(Apps.Desk).Distinct().ToList(); foreach (var a in all) _ = a.Art; for (int i = 0; i < 150 && all.Any(a => a.Art == null); i++) await Task.Delay(100); int n = 26, k = 60; var v = new DrawingVisual();
+        using (var g = v.RenderOpen()) { g.DrawRectangle(Brushes.SlateGray, null, new Rect(0, 0, n * k, (all.Count + n - 1) / n * k)); for (int i = 0; i < all.Count; i++) { var r = new Rect(i % n * k + 5, i / n * k + 5, 50, 50); if (all[i].Art is not { } t) { g.DrawRectangle(Brushes.Red, null, r); continue; } g.DrawRoundedRectangle(t.Full ? new SolidColorBrush(t.Base) : Brushes.White, null, r, 14, 14); g.DrawImage(t.Image, t.Full ? r : Rect.Inflate(r, -7, -7)); } }
+        var o = new RenderTargetBitmap(n * k, (all.Count + n - 1) / n * k, 96, 96, PixelFormats.Pbgra32); o.Render(v); var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(o)); using var fs = File.Create(path); e.Save(fs); return $"{all.Count} icons, missing: " + string.Join(", ", all.Where(a => a.Art == null).Select(a => $"{a.Name} ({a.Target})"));
     }
     static unsafe void Shot(string path)
     {

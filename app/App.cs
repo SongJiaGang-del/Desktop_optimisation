@@ -35,7 +35,7 @@ public sealed class App : Application
 
         Store.Changed += () => { foreach (var t in Themes.Values) t.Apply(); Relayout(); Loop.RedrawAll(); };
         SystemEvents.SessionSwitch += (_, x) => Dispatcher.BeginInvoke(() => { if (x.Reason == SessionSwitchReason.SessionLock) locked = true; else if (x.Reason == SessionSwitchReason.SessionUnlock) locked = false; Pulse(); });
-        SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => Later(rebuild)); SystemEvents.PowerModeChanged += (_, x) => { if (x.Mode == PowerModes.Resume) Dispatcher.BeginInvoke(() => { Later(rebuild); Weather.Pulse(true); }); };
+        SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => Later(rebuild)); SystemEvents.UserPreferenceChanged += (_, x) => { if (x.Category == UserPreferenceCategory.Desktop) Dispatcher.BeginInvoke(() => { if (!quitting && Wall is { Still: true }) { Wall.UseStill(); Loop.RedrawAll(); } }); }; SystemEvents.PowerModeChanged += (_, x) => { if (x.Mode == PowerModes.Resume) Dispatcher.BeginInvoke(() => { Later(rebuild); Weather.Pulse(true); }); };
         SessionEnding += (_, _) => Exit();
         rebuild.Interval = TimeSpan.FromMilliseconds(900); rebuild.Tick += (_, _) => { rebuild.Stop(); Rebuild(); }; refresh.Interval = TimeSpan.FromMilliseconds(120); refresh.Tick += (_, _) => { refresh.Stop(); Pulse(); };
         poll.Interval = TimeSpan.FromMilliseconds(50); poll.Tick += (_, _) => PollWall(); poll.Start(); pulse.Interval = TimeSpan.FromMilliseconds(500); pulse.Tick += (_, _) => Pulse(); pulse.Start();
@@ -48,11 +48,11 @@ public sealed class App : Application
     static void Build()
     {
         Mons = Native.Monitors(); foreach (var m in Mons) if (!Themes.ContainsKey(m.Device)) Themes[m.Device] = new Theme();
-        Wall?.Dispose(); Wall = new Wallpaper(Mons, Themes); Wall.Start(); for (int i = 0; i < 25 && !Wall.Poll(); i++) Thread.Sleep(20); Dev.Mark("wallpaper");
+        Wall?.Dispose(); Wall = new Wallpaper(Mons, Themes); Wall.Start(); for (int i = 0; i < 40 && !Wall.Poll() && !Wall.Failed; i++) Thread.Sleep(20); if (Wall.View == null) Wall.UseStill(); Dev.Mark("wallpaper");
         foreach (var m in Mons) Themes[m.Device].Apply();
         var main = Mons[0]; Desk = new DesktopLayer(main, Themes[main.Device]); Desk.Show(); Dev.Mark("desktop layer");
         foreach (var m in Mons) { var b = new TopBar(m, Themes[m.Device]); bars.Add(b); b.Show(); Dev.Mark("bar " + m.Device); }
-        dock = new Dock(main, Themes[main.Device]); dock.Show();
+        PlaceDock();
     }
     static void Teardown()
     {
@@ -81,7 +81,7 @@ public sealed class App : Application
             WinList.Update(); bool all = true; Native.SHQueryUserNotificationState(out var q);
             foreach (var b in bars) { bool f = q is 3 or 4 && b.Mon.Primary || WinList.FullScreen(b.Mon); b.Conceal(f); all &= f; if (b.Mon.Primary) dock?.Conceal(f); }
             bool rest = locked || all; if (rest != Resting) { Resting = rest; if (rest) Wall?.Stop(); else { Wall?.Start(); Loop.RedrawAll(); } } else if (!rest && Wall is { Running: false } && beats % 10 == 0) Wall.Start();
-            Desk?.SetPaused(rest || WinList.Covered(Desk.Mon)); dock?.Look(); Shell.Keep(); search?.Check(); if (beats % 2 == 0) { foreach (var b in bars) b.Verify(); dock?.Verify(); } if (beats++ % 10 == 0) Weather.Pulse();
+            Desk?.SetPaused(!Dev.On && (rest || WinList.Covered(Desk.Mon))); dock?.Look(); Shell.Keep(); search?.Check(); if (beats % 2 == 0) { foreach (var b in bars) b.Verify(); dock?.Verify(); } if (beats++ % 10 == 0) Weather.Pulse();
         }
         catch (Exception e) { Log.Write("pulse", e); }
     }
@@ -107,15 +107,16 @@ public sealed class App : Application
     /// <summary>The menu behind the drop in the top bar and the tray icon. Leaving is always one of its entries.</summary>
     public static void MainMenu(bool above, RECT? anchor)
     {
-        var t = Themes[Mons[0].Device]; MenuWindow.Show(t, [("search", "搜索", ToggleSearch), .. Modes.All.Where(m => m.id != Store.S.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => SetMode(m.id)))), ("gear", "设置", () => ShowSettings()), ("task", "任务管理器", () => Apps.Open("taskmgr.exe")), ("exit", "还原并退出", Exit)], above, anchor);
+        var t = Themes[Mons[0].Device]; MenuWindow.Show(t, [("search", "搜索", () => ToggleSearch()), .. Modes.All.Where(m => m.id != Store.S.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => SetMode(m.id)))), ("gear", "设置", () => ShowSettings()), ("task", "任务管理器", () => Apps.Open("taskmgr.exe")), ("exit", "还原并退出", Exit)], above, anchor);
     }
     public static void SetMode(string m) { Store.S.Mode = m; Store.Touch(); }
     public static void SetDetail(int d) { Store.S.Now.Detail = Math.Clamp(d, 0, 100); Store.Touch(); }
-    public static void ToggleSearch()
+    /// <param name="desk">Start with everything that is on the desktop instead of the pinned apps.</param>
+    public static void ToggleSearch(bool desk = false)
     {
-        if (search is { IsVisible: true }) { search.Dismiss(); return; } if (search == null) { var m = Mons[0]; search = new SearchWindow(m, Themes[m.Device]); } search.Open();
+        if (search is { IsVisible: true }) { bool same = search.Desk == desk; search.Dismiss(); if (same) return; } if (search == null) { var m = Mons[0]; search = new SearchWindow(m, Themes[m.Device]); } search.Open(desk);
     }
-    internal static string DevState() => $"hotkey ok {HotkeyOk}; tray {Tray.Shown}; resting {Resting}; capture {Wall?.Running}; desktop paused {Desk?.Scene.Paused}; bars hidden {string.Join(",", bars.Select(b => b.Concealed))}; dock hidden {dock?.Concealed}; windows {Current.Windows.Count}";
+    internal static string DevState() => $"hotkey ok {HotkeyOk}; tray {Tray.Shown}; resting {Resting}; capture {Wall?.Running} ({Wall?.DevState}); desktop paused {Desk?.Scene.Paused}; bars hidden {string.Join(",", bars.Select(b => b.Concealed))}; dock hidden {dock?.Concealed}; windows {Current.Windows.Count}";
     internal static string DevDock() => dock!.DevList();
     internal static void DevRebuild() => Rebuild();
     internal static void DevHover(string v) { if (v == "mid") bars[0].DevOpen(); else dock?.DevPoint(v); }
@@ -125,6 +126,10 @@ public sealed class App : Application
         if (toggle && settings is { IsVisible: true }) { settings.Dismiss(); return; } if (settings == null) { var m = Mons[0]; settings = new SettingsWindow(m, Themes[m.Device]); } settings.Open(tab);
     }
     public static void Toast(string s) => Current?.Dispatcher.BeginInvoke(() => { if (quitting || Mons.Count == 0) return; toast ??= new ToastWindow(Mons[0], Themes[Mons[0].Device]); toast.Say(s); });
+    /// <summary>Builds the Dock for the chosen side.</summary>
+    public static void PlaceDock() { dock?.Close(); dock = new Dock(Mons[0], Themes[Mons[0].Device]); dock.Show(); foreach (var b in bars) b.Raise(); DockMoved(); }
+    /// <summary>The Dock takes up a different part of the screen now; the desktop makes room.</summary>
+    public static void DockMoved() { Desk?.Arrange(); toast?.Close(); toast = null; }
     public static void DockChanged() => dock?.Rebuild();
     public static void DockResized() => dock?.Resize();
 }

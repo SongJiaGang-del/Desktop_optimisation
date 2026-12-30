@@ -46,23 +46,28 @@ public class SceneWindow : Window
     }
 }
 
+public sealed record MenuItem(string Icon, string Text, Action Act, AppEntry? App = null);
+
 /// <summary>Right-click and list menus.</summary>
 public sealed class MenuWindow : Window
 {
     static MenuWindow? open; bool closing;
-    public static void Show(Theme t, IEnumerable<(string icon, string text, Action act)> items, bool above = false, RECT? anchor = null)
+    public static void Show(Theme t, IEnumerable<(string icon, string text, Action act)> items, bool above = false, RECT? anchor = null, string? dock = null) => List(t, items.Select(i => new MenuItem(i.icon, i.text, i.act)), above, anchor, dock);
+    public static void List(Theme t, IEnumerable<MenuItem> items, bool above = false, RECT? anchor = null, string? dock = null)
     {
         open?.Shut(); Native.GetCursorPos(out var p); open = new MenuWindow(t, items.ToList()); var mon = App.Mons.FirstOrDefault(m => p.X >= m.Bounds.L && p.X < m.Bounds.R && p.Y >= m.Bounds.T && p.Y < m.Bounds.B) ?? App.Mons[0]; var w = open;
         w.Left = p.X / mon.Scale; w.Top = p.Y / mon.Scale; w.SourceInitialized += (_, _) => { var h = new WindowInteropHelper(w).Handle; Native.SetWindowLongPtr(h, Native.GWL_EXSTYLE, (nint)(Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE) | Native.WS_EX_TOOLWINDOW)); };
-        w.Show(); w.UpdateLayout(); var hw = new WindowInteropHelper(w).Handle; Native.GetWindowRect(hw, out var r); int x = p.X, y = above ? p.Y - r.H : p.Y; if (anchor is { } a) { x = above ? (a.L + a.R) / 2 - r.W / 2 : a.L - 14; y = above ? a.T - r.H : a.B - 8; }
+        w.Show(); w.UpdateLayout(); var hw = new WindowInteropHelper(w).Handle; Native.GetWindowRect(hw, out var r); int x = p.X, y = above ? p.Y - r.H : p.Y; if (anchor is { } a) { x = above ? (a.L + a.R) / 2 - r.W / 2 : a.L - 14; y = above ? a.T - r.H : a.B - 8;
+            // From a Dock icon: open away from the side it sits on, centred on the icon.
+            if (dock != null) { x = dock switch { "left" => a.R - 8, "right" => a.L - r.W + 8, _ => (a.L + a.R - r.W) / 2 }; y = dock switch { "top" => a.B - 8, "bottom" => a.T - r.H + 8, _ => (a.T + a.B - r.H) / 2 }; } }
         x = Math.Clamp(x, mon.Bounds.L + 4, Math.Max(mon.Bounds.R - r.W - 4, mon.Bounds.L + 4)); y = Math.Clamp(y, mon.Bounds.T + 4, Math.Max(mon.Bounds.B - r.H - 4, mon.Bounds.T + 4)); Native.SetWindowPos(hw, 0, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER); Native.SetForegroundWindow(hw); w.Activate();
         // Without focus the menu would not notice clicks elsewhere and could stay on top of an app.
         var guard = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) }; guard.Tick += (_, _) => { if (w.closing) guard.Stop(); else if (!w.IsActive) { guard.Stop(); w.Shut(); } }; guard.Start();
     }
-    MenuWindow(Theme t, List<(string icon, string text, Action act)> items)
+    MenuWindow(Theme t, List<MenuItem> items)
     {
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; Topmost = true; SizeToContent = SizeToContent.WidthAndHeight; ResizeMode = ResizeMode.NoResize; Title = "菜单"; FontFamily = Kit.Sans;
-        var s = new StackPanel(); foreach (var (icon, text, act) in items) { var b = new Btn(t, Kit.Line(Kit.Icon(icon, 18, t.Ink).M(0, 0, 10), Kit.Text(text.Length > 40 ? text[..40] + "…" : text, 14, t.Ink)), () => { Shut(); act(); }) { Height = 35, Radius = 11, Padding = new Thickness(13, 0, 16, 0), HorizontalContentAlignment = HorizontalAlignment.Left }.Name(text); s.Children.Add(b); }
+        var s = new StackPanel(); foreach (var (icon, text, act, app) in items) { var b = new Btn(t, Kit.Line((app != null ? new Tile(20, app) : (FrameworkElement)Kit.Icon(icon, 18, t.Ink)).M(0, 0, 10), Kit.Text(text.Length > 40 ? text[..40] + "…" : text, 14, t.Ink)), () => { Shut(); act(); }) { Height = 35, Radius = 11, Padding = new Thickness(13, 0, 16, 0), HorizontalContentAlignment = HorizontalAlignment.Left }.Name(text); s.Children.Add(b); }
         Content = new Border { Margin = new Thickness(14), Padding = new Thickness(7), CornerRadius = new CornerRadius(17), Background = t.Solid, BorderBrush = t.Line, BorderThickness = new Thickness(1), Child = s, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = .22, Direction = 270 } };
         Deactivated += (_, _) => Shut(); PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Shut(); else if (e.Key is Key.Down or Key.Up) { (Keyboard.FocusedElement as UIElement ?? this).MoveFocus(new TraversalRequest(e.Key == Key.Down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous)); e.Handled = true; } };
     }
@@ -72,7 +77,7 @@ public sealed class MenuWindow : Window
 public sealed class ToastWindow : SceneWindow
 {
     readonly TextBlock text; readonly Panel p; readonly DispatcherTimer t = new() { Interval = TimeSpan.FromSeconds(2.6) };
-    public ToastWindow(Monitor m, Theme th) : base(m, th, Region(m, m.Width / 2 - 260, m.Height - 190, 520, 76))
+    public ToastWindow(Monitor m, Theme th) : base(m, th, Region(m, m.Width / 2 - 260, m.Height - Math.Max(190, Dock.Room("bottom") + 100), 520, 76))
     {
         IsHitTestVisible = false; text = Kit.Text("", 14, th.Ink, Kit.Mid); p = Scene.Add(18, new Border { Child = text, Padding = new Thickness(20, 9, 20, 10) }, .34); t.Tick += (_, _) => { t.Stop(); p.Leave(260, 40); Scene.Wake(); };
     }
