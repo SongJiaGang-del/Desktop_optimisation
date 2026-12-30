@@ -1,0 +1,116 @@
+using System.IO;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Unicode;
+using System.Windows.Threading;
+
+namespace Droplet;
+
+public sealed class ModeState { public int Detail { get; set; } public Dictionary<string, bool> On { get; set; } = []; }
+public sealed class Place { public bool Right { get; set; } public int Order { get; set; } }
+public sealed class City { public string Name { get; set; } = ""; public double Lat { get; set; } public double Lon { get; set; } }
+public sealed class Pin { public string Name { get; set; } = ""; public string Target { get; set; } = ""; public string? Exe { get; set; } public string? Aumid { get; set; } }
+
+public sealed class Settings
+{
+    public string Mode { get; set; } = "work";
+    public Dictionary<string, ModeState> Modes { get; set; } = new()
+    {
+        ["work"] = new() { Detail = 64, On = new() { ["weather"] = true, ["agenda"] = true, ["media"] = true, ["system"] = true } },
+        ["focus"] = new() { Detail = 12, On = new() { ["weather"] = false, ["agenda"] = true, ["media"] = false, ["system"] = false } },
+        ["fun"] = new() { Detail = 58, On = new() { ["weather"] = true, ["agenda"] = false, ["media"] = true, ["system"] = true } },
+    };
+    public Dictionary<string, int> Lock { get; set; } = [];
+    public Dictionary<string, Place> Places { get; set; } = new()
+    {
+        ["weather"] = new() { Order = 0 }, ["agenda"] = new() { Order = 1 },
+        ["media"] = new() { Right = true, Order = 0 }, ["system"] = new() { Right = true, Order = 1 },
+    };
+    public int Clarity { get; set; } = 56;
+    public int Refract { get; set; } = 70;
+    public string Tone { get; set; } = "auto";       // auto, light, dark
+    public string Perf { get; set; } = "auto";       // auto, fx, lite
+    public City? City { get; set; }
+    public bool LocalTodos { get; set; } = true;
+    public bool Obsidian { get; set; }
+    public List<string> TodoFolders { get; set; } = [];
+    public List<Pin>? Pins { get; set; }
+    public bool TaskbarRead { get; set; }            // the Windows taskbar's pins have been taken over
+    public int DockSize { get; set; } = 50;          // icon size, 36 to 76
+    public string DockHide { get; set; } = "dodge";  // dodge, always, auto
+    public bool HideTaskbar { get; set; } = true;
+    public bool HideIcons { get; set; } = true;
+    public string Hotkey { get; set; } = "Alt+Space";
+    public bool Welcomed { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore] public ModeState Now => Modes[Mode];
+    public int Level(string w) => Lock.TryGetValue(w, out var v) ? v : Now.Detail;
+}
+
+/// <summary>Settings file and the "something changed" signal every window listens to.</summary>
+public static class Store
+{
+    public static readonly string Dir = PickDir();
+    static readonly string FilePath = Path.Combine(Dir, "settings.json");
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) };
+    static DispatcherTimer? timer;
+    public static Settings S { get; private set; } = new();
+    public static event Action? Changed;
+
+    // Portable: keep data next to the program; fall back to the user profile if that folder is read-only.
+    static string PickDir()
+    {
+        var d = Path.Combine(AppContext.BaseDirectory, "data");
+        try { Directory.CreateDirectory(d); var t = Path.Combine(d, ".w"); File.WriteAllText(t, ""); File.Delete(t); return d; }
+        catch { d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Droplet"); Directory.CreateDirectory(d); return d; }
+    }
+    public static void Load()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return;
+            var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)); if (s == null) return;
+            var d = new Settings();
+            foreach (var (k, v) in d.Modes) s.Modes.TryAdd(k, v);
+            foreach (var (k, v) in d.Places) s.Places.TryAdd(k, v);
+            if (!s.Modes.ContainsKey(s.Mode)) s.Mode = "work";
+            S = s;
+        }
+        catch (Exception e) { Log.Write("settings", e); try { File.Copy(FilePath, FilePath + ".bad", true); } catch { } }
+    }
+    public static void Touch(bool notify = true)
+    {
+        if (notify) Changed?.Invoke();
+        timer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => { timer!.Stop(); Flush(); }, Dispatcher.CurrentDispatcher);
+        timer.Stop(); timer.Start();
+    }
+    public static void Flush() => WriteJson("settings.json", S);
+    public static void WriteJson<T>(string name, T v)
+    {
+        try { var p = Path.Combine(Dir, name); File.WriteAllText(p + ".tmp", JsonSerializer.Serialize(v, Json)); File.Move(p + ".tmp", p, true); }
+        catch (Exception e) { Log.Write("save " + name, e); }
+    }
+    public static T? ReadJson<T>(string name)
+    {
+        try { var p = Path.Combine(Dir, name); return File.Exists(p) ? JsonSerializer.Deserialize<T>(File.ReadAllText(p)) : default; }
+        catch (Exception e) { Log.Write("read " + name, e); return default; }
+    }
+}
+
+public static class Log
+{
+    static readonly object gate = new();
+    public static void Write(string what, Exception? e = null)
+    {
+        try
+        {
+            lock (gate)
+            {
+                var p = Path.Combine(Store.Dir, "log.txt");
+                if (File.Exists(p) && new FileInfo(p).Length > 400_000) File.Delete(p);
+                File.AppendAllText(p, $"{DateTime.Now:MM-dd HH:mm:ss} {what}{(e == null ? "" : $": {e.GetType().Name} {e.Message}\n{e.StackTrace}")}\n");
+            }
+        }
+        catch { }
+    }
+}

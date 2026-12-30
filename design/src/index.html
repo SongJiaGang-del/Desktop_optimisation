@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-tone="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>桌面设计稿：通透玻璃</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="6" y="11" width="12" height="9" rx="2.5"/><path d="M8.5 11V8a3.5 3.5 0 017 0v3"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="6" y="11" width="12" height="9" rx="2.5"/><path d="M8.5 11V8a3.5 3.5 0 016.7-1.4"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M4 10a12 12 0 0116 0M7 13.3a7.5 7.5 0 0110 0M10 16.5a3 3 0 014 0"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path class="solid" d="M18 6.5v11L9.500 12zM6.500 6.500h1.800v11H6.500z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path class="solid" d="M6 6.500v11l8.500-5.500zM15.700 6.500h1.800v11h-1.800z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path class="solid" d="M8 5.500v13l10.500-6.500z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path class="solid" d="M7 6h3.500v12H7zM13.500 6H17v12h-3.500z"/></symbol>
+    <symbol id="i-work" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="2.500"/><path d="M9 8V6.500A1.500 1.500 0 0110.500 5h3A1.500 1.500 0 0115 6.500V8M4 13h16"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.500"/><circle cx="12" cy="12" r="2.500"/></symbol>
+    <symbol id="i-fun" viewBox="0 0 24 24"><path d="M8 8h8a5 5 0 015 5.500c-.3 3-2.700 4-4.500 2L15 14H9l-1.500 1.500c-1.800 2-4.200 1-4.500-2A5 5 0 018 8zM8 10v2.500M6.800 11.200h2.500M15.500 11.200h.01M17.500 12h.01"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3.500v2M12 18.500v2M3.500 12h2M18.500 12h2M6 6l1.400 1.400M16.600 16.600L18 18M6 18l1.400-1.400M16.600 7.400L18 6"/></symbol>
+    <symbol id="i-cloudsun" viewBox="0 0 24 24"><path d="M8 7.200A3.600 3.600 0 0114.800 8M9 3v1.300M4.300 5.300l1 1M13.800 5.300l-.9.900M3 10h1.300"/><path d="M8.500 19h8a3.500 3.500 0 00.4-7 5 5 0 00-9.500 1.200A3 3 0 008.500 19z"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.500 18h9.200a3.900 3.900 0 00.5-7.800 5.700 5.700 0 00-10.900 1.500A3.200 3.200 0 007.500 18z"/></symbol>
+    <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7.500 14.500h9.200a3.500 3.500 0 00.5-7 5.700 5.700 0 00-10.900 1.200 3 3 0 001.200 5.800zM9 17.500l-.8 2M13 17.500l-.8 2M17 17.500l-.8 2"/></symbol>
+    <symbol id="i-snow" viewBox="0 0 24 24"><path d="M7.500 14.500h9.200a3.500 3.500 0 00.5-7 5.700 5.700 0 00-10.900 1.200 3 3 0 001.200 5.800zM9 18.500h.01M12.500 18h.01M16 18.500h.01M10.800 20.800h.01M14.300 20.800h.01"/></symbol>
+    <symbol id="i-files" viewBox="0 0 24 24"><path d="M4 8.500A2.500 2.500 0 016.500 6h3l2 2.500h6A2.500 2.500 0 0120 11v5.500a2.500 2.500 0 01-2.500 2.500h-11A2.500 2.500 0 014 16.500z"/></symbol>
+    <symbol id="i-bin" viewBox="0 0 24 24"><path d="M5 7.500h14M9.500 7.500V5.500h5v2M7 7.500l.8 11a1.500 1.500 0 001.500 1.400h5.400a1.500 1.500 0 001.500-1.400l.8-11M10.500 11v5.500M13.500 11v5.500"/></symbol>
+    <symbol id="i-media" viewBox="0 0 24 24"><path d="M9 17.500V6.500l10-2v11"/><circle cx="6.800" cy="17.500" r="2.300"/><circle cx="16.800" cy="15.500" r="2.300"/></symbol>
+    <symbol id="i-system" viewBox="0 0 24 24"><path d="M3.500 13h4l2.500-7 4 12 2.500-5h4"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 4h7l4 4v12H7zM14 4v4h4M10 13h5M10 16.500h5"/></symbol>
+    <symbol id="i-calc" viewBox="0 0 24 24"><path d="M6 9h12M6 15h12"/></symbol>
+  </defs>
+</svg>
+
+<main id="stage">
+  <section class="clock" id="clock" aria-label="时间">
+    <time id="clockText"></time>
+    <p id="clockDate"></p>
+  </section>
+
+  <div class="panel capsule" id="pLeft"><div class="in">
+    <button class="cap-btn" id="btnTitle" title="当前窗口"><img id="winIcon" alt=""><span id="winTitle"></span></button>
+  </div></div>
+
+  <div class="panel capsule" id="pMid"><div class="in mid">
+    <button class="mid-mini" id="midMini" aria-expanded="false" aria-controls="midFull">
+      <svg class="ic"><use id="midIcon" href="#i-work"/></svg><span id="midName"></span><i class="drops" id="midDrops" aria-hidden="true"></i>
+    </button>
+    <div class="mid-full" id="midFull">
+      <div class="seg" id="modes" role="group" aria-label="场景模式"></div>
+      <div class="dial">
+        <div class="dial-head"><label for="density">信息度</label><output id="densityWord"></output></div>
+        <input type="range" id="density" min="0" max="100" step="1">
+      </div>
+    </div>
+  </div></div>
+
+  <div class="panel capsule" id="pRight"><div class="in">
+    <span class="stat" data-at="66"><small>CPU</small><b class="num" data-v="cpu"></b></span>
+    <span class="stat" data-at="46"><small>下行</small><b class="num" data-v="down"></b></span>
+    <button class="cap-icon" id="btnTray" title="系统托盘"><svg class="ic"><use href="#i-up"/></svg></button>
+    <svg class="ic" data-at="8" role="img" aria-label="Wi-Fi 已连接"><use href="#i-wifi"/></svg>
+    <span class="stat batt"><i class="batt-body"><i id="battFill"></i></i><b class="num" data-at="30" id="battText"></b></span>
+    <button class="cap-icon" id="btnSettings" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button>
+    <span class="stat"><b class="num" id="barTime"></b></span>
+  </div></div>
+
+  <article class="panel widget" id="wWeather" data-w="weather" aria-label="天气"><div class="in">
+    <header class="wx-now">
+      <svg class="ic big"><use href="#i-cloudsun"/></svg>
+      <span class="num wx-t">6°</span>
+      <span class="wx-d"><b>多云</b><small data-at="30">最高 9°，最低 1°，体感 3°</small></span>
+      <small class="city" id="cityName"></small>
+    </header>
+    <div class="wx-hours" data-at="52" id="wxHours"></div>
+    <div class="wx-days" data-at="78" id="wxDays"></div>
+  </div></article>
+
+  <article class="panel widget" id="wAgenda" data-w="agenda" aria-label="日程和待办"><div class="in">
+    <header class="head" data-at="34"><h2>今天</h2><small id="agendaLeft"></small></header>
+    <ul class="todo" id="todo"></ul>
+    <form class="todo-add" id="todoForm" data-at="48"><input id="todoInput" placeholder="添加待办，按 Enter 保存" aria-label="添加待办" autocomplete="off"></form>
+  </div></article>
+
+  <article class="panel widget" id="wMedia" data-w="media" aria-label="音乐"><div class="in">
+    <div class="md">
+      <div class="cover" id="cover" aria-hidden="true"></div>
+      <div class="md-t"><b id="mdTitle"></b><small id="mdArtist"></small></div>
+      <div class="md-c">
+        <button data-md="prev" title="上一首" data-at="42"><svg class="ic"><use href="#i-prev"/></svg></button>
+        <button data-md="play" title="播放或暂停" class="play"><svg class="ic"><use id="playIcon" href="#i-pause"/></svg></button>
+        <button data-md="next" title="下一首"><svg class="ic"><use href="#i-next"/></svg></button>
+      </div>
+    </div>
+    <div class="md-p" data-at="50"><span class="num" id="mdNow"></span><input type="range" id="mdSeek" min="0" max="1000" aria-label="播放进度"><span class="num" id="mdLen"></span></div>
+    <div class="md-q" data-at="84"><small>接下来</small><ol id="mdQueue"></ol></div>
+  </div></article>
+
+  <article class="panel widget" id="wSystem" data-w="system" aria-label="系统状态"><div class="in">
+    <div class="cells" id="cells"></div>
+    <div class="net" data-at="70"><div><small>下行</small><b class="num" data-v="down"></b></div><svg id="netSvg" viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path/></svg><div><small>上行</small><b class="num" data-v="up"></b></div></div>
+    <ul class="procs" data-at="88" id="procs"></ul>
+  </div></article>
+
+  <nav id="dock" aria-label="Dock"></nav>
+  <div id="tip" role="tooltip"></div>
+
+  <section class="panel sheet" id="pSearch" role="dialog" aria-label="搜索"><div class="in">
+    <div class="q"><svg class="ic"><use href="#i-search"/></svg><input id="q" placeholder="搜索应用和文件，或输入算式、模式名" autocomplete="off" spellcheck="false" aria-label="搜索"><kbd>Esc</kbd></div>
+    <div id="results"></div>
+  </div></section>
+
+  <section class="panel sheet" id="pSettings" role="dialog" aria-label="设置"><div class="in">
+    <div class="seg" id="tabs" role="group" aria-label="设置分类"></div>
+    <div id="tabBody"></div>
+  </div></section>
+
+  <div class="menu" id="menu" role="menu" hidden></div>
+  <div id="toast" role="status"></div>
+
+  <aside class="proto" id="proto">
+    <button id="protoBtn" aria-expanded="false">设计稿选项</button>
+    <div class="proto-body" id="protoBody" hidden></div>
+  </aside>
+</main>
+<input type="file" id="file" accept="image/*" hidden>
+<script>/*DATA*/
+/*JS*/</script>
+</body>
+</html>

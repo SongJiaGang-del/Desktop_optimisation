@@ -1,0 +1,100 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Threading;
+
+namespace Droplet;
+
+/// <summary>Clock and widgets. Sits above the wallpaper and below every app window.</summary>
+public sealed class DesktopLayer : SceneWindow
+{
+    const double Gap = 14, Edge = 26, Top0 = 46;
+    readonly List<Widget> widgets; readonly TextBlock date; readonly ClockGlyph glyph = new(); readonly DropShadowEffect halo; readonly DispatcherTimer clock = new(DispatcherPriority.Normal); Widget? drag; Point grab, from; bool moved, arranging, queued;
+
+    public DesktopLayer(Monitor m, Theme t) : base(m, t, m.Bounds, layered: false)
+    {
+        widgets = [new WeatherWidget(t), new AgendaWidget(t), new MediaWidget(t), new SystemWidget(t)]; halo = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 10, Opacity = .55, Color = t.Halo.Color }; date = Kit.Text("", 17, t.Sky, Kit.Mid); date.Effect = halo; date.TextTrimming = TextTrimming.None; Scene.Root.Children.Add(date); t.Changed += () => halo.Color = t.Halo.Color; Scene.Clock = glyph; Scene.Root.Background = Brushes.Transparent;
+        foreach (var w in widgets) { w.P = Scene.Add(27); w.P.Body = w.Build(); w.P.Host = new Canvas { Visibility = Visibility.Hidden, Background = Brushes.Transparent }; w.P.Host.Children.Add(w.P.Body); Scene.Root.Children.Add(w.P.Host); w.Resized += Queue; Wire(w); }
+        MouseRightButtonUp += (_, e) => Menu(widgets.FirstOrDefault(w => w.P.Host!.IsMouseOver)); PreviewMouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; clock.Tick += (_, _) => Tick(); Tick(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
+    }
+    void Tick() { var n = DateTime.Now; glyph.Update(n.ToString("HH:mm", CultureInfo.InvariantCulture)); clock.Interval = TimeSpan.FromMilliseconds(60_020 - n.Second * 1000 - n.Millisecond); clock.Start(); if (IsLoaded) Arrange(); }
+    void Queue() { if (arranging || queued) return; queued = true; Dispatcher.BeginInvoke(() => { queued = false; Arrange(); }, DispatcherPriority.Loaded); }
+
+    public void Arrange()
+    {
+        if (arranging) return; arranging = true;
+        try
+        {
+            var s = Store.S; int d = s.Now.Detail; double size = 168 + (104 - 168) * d / 100.0, cx = Edge + 8, cy = 60; glyph.Update(DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)); Scene.ClockRect = new Rect(cx - size * .12, cy - size * .1, glyph.Ratio * size + size * .24, size * 1.2);
+            Canvas.SetLeft(date, cx + 3); Canvas.SetTop(date, cy + size * .97); date.Text = DateLine(d); double col = 322 + (356 - 322) * d / 100.0; double[] x = [Edge, Mon.Width - Edge - col], y = [cy + size * .97 + 46, Top0 + 20];
+            foreach (var w in widgets.OrderBy(w => s.Places[w.Id].Order))
+            {
+                int lv = s.Level(w.Id), k = s.Places[w.Id].Right ? 1 : 0; bool show = s.Now.On.GetValueOrDefault(w.Id) && lv >= (s.Lock.ContainsKey(w.Id) ? 0 : w.From); w.Show(lv);
+                if (!show) { w.P.Leave(x[k] + col / 2, Math.Max(y[k] - Gap - 14, 40)); continue; }
+                w.P.Origin = new Point(x[k] + col / 2, Math.Max(y[k] - Gap - 16, 40)); double h = w.P.Natural(col).Height; if (w != drag || !moved) w.P.Target(x[k], y[k], col, h); else { w.P.TW = col; w.P.TH = h; } y[k] += h + Gap;
+            }
+            Scene.Retint(); Scene.Wake();
+        }
+        finally { arranging = false; }
+    }
+    static readonly ChineseLunisolarCalendar Lunar = new();
+    static string DateLine(int d)
+    {
+        var n = DateTime.Now; var s = $"{n.Month}月{n.Day}日 星期{"日一二三四五六"[(int)n.DayOfWeek]}"; if (d < 26) return s; const string U = "一二三四五六七八九十";
+        int y = Lunar.GetYear(n), m = Lunar.GetMonth(n), dd = Lunar.GetDayOfMonth(n), leap = Lunar.GetLeapMonth(y); bool isLeap = leap > 0 && m == leap; if (leap > 0 && m >= leap) m--; var mn = m switch { 1 => "正", 11 => "冬", 12 => "腊", _ => U[m - 1].ToString() }; var dn = dd <= 10 ? "初" + U[dd - 1] : dd < 20 ? "十" + U[dd - 11] : dd == 20 ? "二十" : dd < 30 ? "廿" + U[dd - 21] : "三十"; return $"{s}，农历{(isLeap ? "闰" : "")}{mn}月{dn}";
+    }
+    /// <summary>
+    /// Shadow of a bar that lives in another window. Drawn here so that it falls on the wallpaper only and never reaches over an app.
+    /// The hidden glass is slightly smaller than the real one, which covers it.
+    /// </summary>
+    public void Shade(string id, Panel of, double dx, double dy)
+    {
+        if (!shades.TryGetValue(id, out var p)) { shades[id] = p = Scene.Add(of.R); p.Free = true; }
+        double x = of.X + dx + 2, y = of.Y + dy + 2, w = Math.Max(of.W - 4, 0), h = Math.Max(of.H - 4, 0); bool on = of.Shown && w > 8 && h > 8; if (!on) w = h = 0;
+        if (Math.Abs(p.X - x) + Math.Abs(p.Y - y) + Math.Abs(p.W - w) + Math.Abs(p.H - h) < .05) return; p.On = on; p.X = p.TX = x; p.Y = p.TY = y; p.W = p.TW = w; p.H = p.TH = h; p.R = of.R; p.A = p.TA = of.A; Scene.Redraw();
+    }
+    readonly Dictionary<string, Panel> shades = [];
+    public void SetPaused(bool v) { if (Scene.Paused == v) return; Scene.Paused = v; if (!v) Scene.Wake(); }
+
+    // ---- Moving widgets between the two sides ----
+    void Wire(Widget w)
+    {
+        var h = w.P.Host!; h.Cursor = Cursors.Arrow;
+        h.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is DependencyObject o && Inside(o)) return; drag = w; moved = false; from = e.GetPosition(this); grab = new Point(from.X - w.P.X, from.Y - w.P.Y); h.CaptureMouse(); };
+        h.MouseMove += (_, e) =>
+        {
+            if (drag != w) return; var p = e.GetPosition(this); if (!moved && (p - from).Length < 7) return; moved = true; System.Windows.Controls.Panel.SetZIndex(h, 5); w.P.TX = p.X - grab.X; w.P.TY = p.Y - grab.Y; var pl = Store.S.Places; bool right = w.P.TX + w.P.W / 2 > Mon.Width / 2; double mid = w.P.TY + 30;
+            var side = widgets.Where(o => o != w && pl[o.Id].Right == right).OrderBy(o => pl[o.Id].Order).ToList(); side.Insert(side.Count(o => o.P.On && o.P.TY + o.P.TH / 2 < mid), w); pl[w.Id].Right = right; for (int i = 0; i < side.Count; i++) pl[side[i].Id].Order = i; Arrange();
+        };
+        void End() { if (drag != w) return; drag = null; System.Windows.Controls.Panel.SetZIndex(h, 0); if (moved) { moved = false; Store.Touch(); } }
+        h.MouseLeftButtonUp += (_, _) => { h.ReleaseMouseCapture(); End(); }; h.LostMouseCapture += (_, _) => End();
+    }
+    static bool Inside(DependencyObject? o) { for (; o != null; o = o is Visual ? VisualTreeHelper.GetParent(o) : null) if (o is ButtonBase or RangeBase or TextBoxBase) return true; return false; }
+    void Menu(Widget? w)
+    {
+        var s = Store.S; if (w != null)
+        {
+            bool l = s.Lock.ContainsKey(w.Id);
+            MenuWindow.Show(T, [(l ? "unlock" : "lock", l ? "跟随信息度滑杆" : "锁定详细程度", () => { if (l) s.Lock.Remove(w.Id); else s.Lock[w.Id] = s.Now.Detail; Store.Touch(); }), ("hide", $"在{Modes.Now.name}模式中隐藏", () => { s.Now.On[w.Id] = false; Store.Touch(); App.Toast($"已隐藏{w.Name}，可在设置里重新打开"); }), ("gear", "设置", () => App.ShowSettings("widgets"))]); return;
+        }
+        MenuWindow.Show(T, [("search", "搜索", App.ToggleSearch), .. Modes.All.Where(m => m.id != s.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => App.SetMode(m.id)))), ("files", "打开桌面文件夹", () => Apps.Open(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))), ("gear", "设置", () => App.ShowSettings()), ("exit", "还原并退出", App.Exit)]);
+    }
+
+    // ---- Staying at the bottom ----
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e); Native.SetWindowLongPtr(H, Native.GWLP_OWNER, Native.FindWindow("Progman", null));   // owned by the desktop, so "Show desktop" does not hide it
+        Native.SetWindowPos(H, 1, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+    }
+    protected override nint Hook(nint h, int msg, nint w, nint l, ref bool handled)
+    {
+        if (msg == 0x46) { var p = Marshal.PtrToStructure<WINDOWPOS>(l); if ((p.Flags & Native.SWP_NOZORDER) == 0) { p.After = 1; Marshal.StructureToPtr(p, l, false); } }
+        return base.Hook(h, msg, w, l, ref handled);
+    }
+    protected override void OnClosed(EventArgs e) { clock.Stop(); glyph.Dispose(); foreach (var w in widgets) w.Release(); base.OnClosed(e); }
+}

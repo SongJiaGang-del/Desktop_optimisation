@@ -1,0 +1,84 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace Droplet;
+
+/// <summary>Everything adjustable. Changes apply at once, there is no save button.</summary>
+public sealed class SettingsWindow : SceneWindow
+{
+    const double Wd = 660, MaxH = 640; readonly Panel p; readonly ContentControl body = new() { Focusable = false }; readonly Segment tabs; string tab = "widgets"; TextBox? cityBox; StackPanel? cityHits; static Settings S => Store.S;
+
+    public SettingsWindow(Monitor m, Theme t) : base(m, t, Region(m, (m.Width - Wd) / 2 - 40, Math.Max((m.Height - MaxH) / 2 - 30, 60), Wd + 80, MaxH + 60), true, true)
+    {
+        Topmost = false; Movable = true; LocationChanged += (_, _) => { if (Native.GetWindowRect(H, out var r)) Scene.MovedTo(r.L, r.T); }; tabs = new Segment(t, [("widgets", "组件", null), ("sources", "待办来源", null), ("look", "外观", null), ("perf", "性能", null), ("system", "系统", null)], tab, v => { tab = v; Fill(); }); var close = new Btn(t, Kit.Icon("close", 18, t.Ink), Dismiss) { Width = 34, Height = 34, Radius = 17 }.Name("关闭").M(10);
+        var scroll = new ScrollViewer { Content = body, MaxHeight = MaxH - 100, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false }.M(6, 14, 6, 2); var inner = Kit.Stack(Kit.Row("*a", tabs, close), scroll).M(18, 18, 18, 18); inner.Width = Wd - 36; p = Scene.Add(30, inner, .34); p.Origin = new Point(Wd / 2 + 40, 0);
+        p.Host!.MouseLeftButtonDown += (_, e) => { if (e.GetPosition(p.Host).Y < 66 && e.OriginalSource is not TextBlock) try { DragMove(); } catch (InvalidOperationException) { } }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); }; Store.Changed += Sync; SystemStats.Tick += Power;
+    }
+    bool ac = true; void Power() { if (IsVisible && ac != SystemStats.OnAc && tab == "perf") Fill(); }
+    string mode = ""; void Sync() { if (IsVisible && (mode != S.Mode || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
+    public void Open(string? t = null) { if (t != null) { tab = t; tabs.Set(t); } Fill(); if (!IsVisible) Show(); Scene.Paused = false; Scene.Wake(); Activate(); Native.SetForegroundWindow(H); }
+    public void Dismiss() { if (!IsVisible) return; p.On = false; p.W = p.H = 0; Hide(); Scene.Paused = true; }
+    void Fill() { mode = S.Mode; ac = SystemStats.OnAc; body.Content = tab switch { "sources" => Sources(), "look" => Look(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
+    void Fit() { var z = p.Natural(); p.Target(40, 22, Wd, z.Height); Scene.Retint(); Scene.Wake(); }
+
+    // ---- Rows ----
+    TextBlock Note(string s) { var t = Kit.Text(s, 13, T.Ink2).M(0, 0, 0, 8); t.TextWrapping = TextWrapping.Wrap; t.LineHeight = 20; return t; }
+    FrameworkElement Set(FrameworkElement? icon, string name, string? hint, params FrameworkElement[] ctl)
+    {
+        var n = Kit.Stack(Kit.Text(name, 15, T.Ink, Kit.Mid)); if (hint != null) { var h = Kit.Text(hint, 12, T.Ink2).M(0, 1); h.TextWrapping = TextWrapping.Wrap; n.Children.Add(h); } n.VerticalAlignment = VerticalAlignment.Center; n.Margin = new Thickness(icon == null ? 0 : 14, 0, 12, 0); foreach (var c in ctl) c.VerticalAlignment = VerticalAlignment.Center;
+        var r = Kit.Row("a*a", icon ?? new Border(), n, Kit.Line(ctl)); r.MinHeight = 46; r.Margin = new Thickness(0, 5, 0, 5); return Kit.Stack(Kit.Rule(T), r);
+    }
+    GlassSlider Bar(int v, double w, string name, Action<int> f, int min = 0, int max = 100) { var s = new GlassSlider(T, true) { Width = w, Maximum = max, Minimum = min, Value = v }.Name(name); s.Moved += x => { sliding = true; f((int)x); sliding = false; }; return s; }
+    static StackPanel Page(params FrameworkElement[] k) => Kit.Stack(k);
+
+    StackPanel Items()
+    {
+        var s = Page(Note($"开关只影响当前的「{Modes.Now.name}」模式。锁定后，这个组件不再跟随信息度滑杆。"));
+        foreach (var (id, name, icon) in Widget.Kinds)
+        {
+            bool l = S.Lock.ContainsKey(id); var bar = Bar(S.Level(id), 140, name + "的详细程度", v => { S.Lock[id] = v; Store.Touch(); }).M(14, 0, 16); bar.IsEnabled = l;
+            var lk = new Btn(T, Kit.Line(Kit.Icon(l ? "lock" : "unlock", 16, l ? T.OnAccent : T.Ink).M(0, 0, 6), Kit.Text(l ? "已锁定" : "跟随滑杆", 13, l ? T.OnAccent : T.Ink)), () => { if (l) S.Lock.Remove(id); else S.Lock[id] = S.Now.Detail; Store.Touch(); }) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill, Selected = l, SelectedFill = T.Accent }.Name(name + (l ? "：取消锁定" : "：锁定详细程度"));
+            s.Children.Add(Set(Kit.Icon(icon, 21, T.Ink), name, null, lk, bar, new Switch(T, S.Now.On.GetValueOrDefault(id), name, v => { S.Now.On[id] = v; Store.Touch(); })));
+        }
+        var f = Input.Make(T, "输入城市名，按 Enter 查找", 14, out var box); cityBox = box; cityHits = new StackPanel(); box.KeyDown += (_, e) => { if (e.Key == Key.Enter) FindCity(box.Text.Trim()); }; var wrap = new Border { Width = 260, Height = 36, CornerRadius = new CornerRadius(12), Background = T.Fill, Padding = new Thickness(11, 0, 11, 0), Child = f };
+        s.Children.Add(Set(null, "天气城市", S.City == null ? "还没有选择。天气数据来自 Open-Meteo，只会发送你选择的城市" : $"当前：{S.City.Name}。天气数据来自 Open-Meteo", wrap)); s.Children.Add(cityHits); return s;
+    }
+    async void FindCity(string q)
+    {
+        if (q == "" || cityHits is not { } h) return; h.Children.Clear(); h.Children.Add(Kit.Text("正在查找…", 13, T.Ink2).M(0, 4)); Fit();
+        try { var r = await Weather.Find(q); h.Children.Clear(); if (r.Count == 0) h.Children.Add(Kit.Text("没有找到这个城市，可以试试拼音或英文名", 13, T.Ink2).M(0, 4)); foreach (var (label, city) in r) h.Children.Add(new Btn(T, Kit.Text(label, 14, T.Ink), () => { Keyboard.ClearFocus(); Weather.SetCity(city); Fill(); }) { Height = 34, Radius = 11, Padding = new Thickness(11, 0, 11, 0), HorizontalContentAlignment = HorizontalAlignment.Left }.Name(label)); }
+        catch (Exception e) { Log.Write("city: " + e.Message); h.Children.Clear(); h.Children.Add(Kit.Text("暂时连不上天气服务，请检查网络后再试", 13, T.Ink2).M(0, 4)); }
+        Fit();
+    }
+    StackPanel Sources()
+    {
+        var s = Page(Note("只有你打开的来源才会被读取。在桌面上勾选笔记里的待办时，会把那一行的 [ ] 改成 [x]，其他内容不动。")); var ob = Apps.All.FirstOrDefault(a => a.Name.Equals("Obsidian", StringComparison.OrdinalIgnoreCase)); FrameworkElement oi = ob != null ? new Tile(34, ob) : Tile.Glyph(T, "doc", 34);
+        s.Children.Add(Todos.Vaults.Count > 0 ? Set(oi, "Obsidian", $"已识别到 {Todos.Vaults.Count} 个仓库，读取笔记里的「- [ ]」任务", new Switch(T, S.Obsidian, "Obsidian", v => { S.Obsidian = v; Store.Touch(); })) : Set(oi, "Obsidian", "没有在这台电脑上识别到 Obsidian 仓库"));
+        s.Children.Add(Set(Tile.Glyph(T, "check", 34), "本地清单", "直接在桌面上添加，只保存在这台电脑", new Switch(T, S.LocalTodos, "本地清单", v => { S.LocalTodos = v; Store.Touch(); })));
+        foreach (var d in S.TodoFolders.ToList()) s.Children.Add(Set(Tile.Glyph(T, "files", 34), System.IO.Path.GetFileName(d.TrimEnd('\\')), d, new Btn(T, Kit.Text("移除", 13, T.Ink), () => { S.TodoFolders.Remove(d); Store.Touch(); Fill(); }) { Width = 64, Height = 31, Radius = 11, Rest = T.Fill }.Name("移除 " + d)));
+        s.Children.Add(Set(Tile.Glyph(T, "plus", 34), "其他 Markdown 文件夹", "Typora、Logseq 等软件的笔记也可以这样加入", new Btn(T, Kit.Text("选择文件夹", 13, T.Ink), () => { var d = new Microsoft.Win32.OpenFolderDialog { Title = "选择存放笔记的文件夹" }; if (d.ShowDialog(this) == true && !S.TodoFolders.Contains(d.FolderName)) { S.TodoFolders.Add(d.FolderName); Store.Touch(); } Fill(); }) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("选择文件夹"))); return s;
+    }
+    StackPanel Look() => Page(
+        Set(null, "通透度", "越高越能看清壁纸，文字不清楚时会自动加深", Bar(S.Clarity, 250, "通透度", v => { S.Clarity = v; Store.Touch(); })), Set(null, "边缘折射", "玻璃边缘弯曲背景的强度，轻量效果下不生效", Bar(S.Refract, 250, "边缘折射", v => { S.Refract = v; Store.Touch(); })),
+        Set(null, "明暗", "自动时，每块屏幕按自己的壁纸判断", new Segment(T, [("auto", "自动", null), ("light", "浅色", null), ("dark", "深色", null)], S.Tone, v => { S.Tone = v; Store.Touch(); }, 29) { Width = 250 }), Set(null, "强调色", "从当前壁纸里取色，换壁纸时跟着变", new Ellipse { Width = 28, Height = 28, Fill = T.Accent }));
+    StackPanel Perf()
+    {
+        var s = Page(Note($"当前{(SystemStats.OnAc ? "已接通电源" : "正在使用电池")}，{(App.Full ? "使用完整效果" : "使用轻量效果")}。全屏游戏或视频时会自动隐藏并暂停。")); foreach (var (id, n, h) in new[] { ("auto", "自动平衡", "接通电源时用完整效果，使用电池时降为普通磨砂"), ("fx", "效果优先", "始终开启折射、色散和动态高光，更耗电"), ("lite", "轻量优先", "只保留磨砂和简短动画，占用最低") }) s.Children.Add(Choice(n, h, S.Perf == id, () => { S.Perf = id; Store.Touch(); Fill(); })); return s;
+    }
+    FrameworkElement Choice(string n, string h, bool on, Action a) { var dot = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), BorderBrush = on ? T.Accent : T.Ink2, BorderThickness = new Thickness(on ? 7 : 1.6) }; return new Btn(T, Set(dot, n, h), a) { HorizontalContentAlignment = HorizontalAlignment.Stretch, Radius = 12 }.Name(n + (on ? "，已选择" : "")); }
+    StackPanel Sys()
+    {
+        var s = Page(Note("这些改动都能随时还原，不修改系统文件。程序退出或意外关闭时，任务栏和图标会自动恢复。"),
+            Set(null, "隐藏 Windows 任务栏", "用顶栏和 Dock 代替，托盘图标在顶栏的箭头里", new Switch(T, S.HideTaskbar, "隐藏 Windows 任务栏", v => { S.HideTaskbar = v; Store.Touch(false); Shell.Apply(); })), Set(null, "隐藏桌面图标", "文件不会移动，可以从 Dock 的文件夹图标或搜索里打开", new Switch(T, S.HideIcons, "隐藏桌面图标", v => { S.HideIcons = v; Store.Touch(false); Shell.Apply(); })),
+            Set(null, "Dock 大小", "按住 Ctrl 在 Dock 上滚滚轮也能调，放不下时会自动缩小", Bar(S.DockSize, 220, "Dock 大小", v => { S.DockSize = v; Store.Touch(false); App.DockResized(); }, Dock.Min, Dock.Max)),
+            Set(null, "Dock 固定的应用", "沿用 Windows 任务栏原来固定的应用。你另外固定的会保留在后面", new Btn(T, Kit.Text("重新读取", 13, T.Ink), () => { bool ok = TaskbarPins.Import(); if (ok) { S.TaskbarRead = true; Store.Touch(false); App.DockChanged(); } App.Toast(ok ? "已按 Windows 任务栏更新 Dock" : "Windows 任务栏上没有找到固定的应用"); }) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("重新读取任务栏固定的应用")),
+            Set(null, "Dock 显示方式", "避让：窗口盖到它时滑走，鼠标移到屏幕底边再出现", new Segment(T, [("dodge", "避让", null), ("always", "常驻", null), ("auto", "自动隐藏", null)], S.DockHide, v => { S.DockHide = v; Store.Touch(false); }, 29) { Width = 262 }), Set(null, "搜索快捷键", S.Hotkey == "Off" ? "所有快捷键都已关闭，搜索在 Dock 最左边" : App.HotkeyOk ? "Ctrl+Alt+1、2、3 可以切换场景模式" : "已被其他软件占用，请换一个", new Segment(T, App.HotkeyChoices.Select(k => (k.key, k.key == "Off" ? "关闭" : k.key.Replace("Space", "空格"), (string?)null)), S.Hotkey, v => { S.Hotkey = v; Store.Touch(false); App.Hotkeys(); Fill(); }, 29) { Width = 392 }),
+            Set(null, "开机自动启动", null, new Switch(T, Autostart.On, "开机自动启动", v => { try { Autostart.Set(v); } catch (Exception e) { Log.Write("autostart", e); App.Toast("没能修改开机启动，可能被安全软件拦住了"); Fill(); } })));
+        s.Children.Add(Set(null, "还原并退出", "恢复 Windows 原来的任务栏和桌面图标", new Btn(T, Kit.Text("还原并退出", 13, T.Ink), App.Exit) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("还原并退出"))); return s;
+    }
+    protected override void OnClosed(EventArgs e) { Store.Changed -= Sync; SystemStats.Tick -= Power; base.OnClosed(e); }
+}

@@ -1,0 +1,16 @@
+# 构建产物（dotnet publish -c Release -o ../dist 可重新生成）
+bin/
+obj/
+.vs/
+*.user
+dist/*
+!dist/使用说明.md
+!dist/还原桌面.cmd
+
+# 本机个人内容：壁纸、已安装应用的图标和列表
+# 用 design/tools/extract-icons.ps1 和 design/build.py 重新生成
+design/desktop-mockup.html
+design/assets/icons/
+
+__pycache__/
+.claude/settings.local.json
