@@ -13,6 +13,7 @@ public static class SystemStats
     public static readonly Metric Cpu = new(), Gpu = new(), Mem = new();
     public static double Down, Up; public static readonly double[] Net = new double[50];
     public static int Battery = -1; public static bool OnAc = true, Online = true, HasGpu;
+    /// <summary>The programs that use the most memory. A new list each time it is read.</summary>
     public static List<(string name, string? exe, double mb)> Top = []; public static bool WantTop;
     public static event Action? Tick;
     static long idle0, busy0, at0; static readonly Dictionary<string, (long r, long w)> nets = []; static NetworkInterface[] cards = []; static nint nv; static bool nvOk; static Pdh? temp, gpuUse; static int n;
@@ -33,6 +34,11 @@ public static class SystemStats
             Thread.Sleep(App.Resting ? 5000 : 1000);
         }
     }
+    /// <summary>The file of a program. Windows does not tell it for services, but a program may also run without being one, and most others are parts of Windows.</summary>
+    static string? Where(string name, List<uint> ids)
+    {
+        foreach (var i in ids) if (Native.ExeOf(i) is { } f) return f; var s = Path.Combine(Environment.SystemDirectory, name + ".exe"); return File.Exists(s) ? s : null;
+    }
     static void Sample()
     {
         Native.GetSystemTimes(out var idle, out var k, out var u); long busy = k + u, db = busy - busy0, di = idle - idle0; if (busy0 != 0 && db > 0) Cpu.Push(Math.Clamp(100.0 * (db - di) / db, 0, 100)); idle0 = idle; busy0 = busy;
@@ -50,11 +56,11 @@ public static class SystemStats
         }
         if (at0 != 0) { Down = rx / sec; Up = tx / sec; Array.Copy(Net, 1, Net, 0, Net.Length - 1); Net[^1] = Down; } at0 = now; Online = up;
         Native.GetSystemPowerStatus(out var p); ReadPower(p);
-        if (WantTop && n % 5 == 0)
+        if (WantTop && (n % 5 == 0 || Top.Count == 0))
         {
-            var g = new Dictionary<string, (double mb, uint pid)>();
-            foreach (var pr in Process.GetProcesses()) { using (pr) try { var mb = pr.WorkingSet64 / 1048576.0; g[pr.ProcessName] = g.TryGetValue(pr.ProcessName, out var o) ? (o.mb + mb, o.pid) : (mb, (uint)pr.Id); } catch { } }
-            Top = g.Where(x => x.Key is not ("Memory Compression" or "svchost" or "System" or "Idle")).OrderByDescending(x => x.Value.mb).Take(3).Select(x => (x.Key, Native.ExeOf(x.Value.pid), x.Value.mb)).ToList();
+            var g = new Dictionary<string, (double mb, List<uint> ids)>();
+            foreach (var pr in Process.GetProcesses()) { using (pr) try { var mb = pr.WorkingSet64 / 1048576.0; var o = g.TryGetValue(pr.ProcessName, out var x) ? x : (mb: 0, ids: []); o.ids.Add((uint)pr.Id); g[pr.ProcessName] = (o.mb + mb, o.ids); } catch { } }
+            Top = g.Where(x => x.Key is not ("Memory Compression" or "svchost" or "System" or "Secure System" or "Registry" or "Idle")).OrderByDescending(x => x.Value.mb).Take(32).Select(x => (x.Key == "MsMpEng" ? "Microsoft Defender" : x.Key, Where(x.Key, x.Value.ids), x.Value.mb)).ToList();
         }
         n++;
     }

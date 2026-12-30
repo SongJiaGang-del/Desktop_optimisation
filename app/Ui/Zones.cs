@@ -70,7 +70,7 @@ public static class Zones
     static Point Near(Zone z, Point p, IEnumerable<Point> others) { var l = others.Select(o => new Rect(o, One)).ToList(); return Nearest(new Rect(p, One), l, new Rect(0, 0, Wide(z), Math.Max(p.Y, l.Count == 0 ? 0 : l.Max(r => r.Bottom)) + CellH * 2), 0, -Slack) ?? First(z, l, 0); }
     /// <summary>The first empty place, reading from this height down.</summary>
     static Point First(Zone z, List<Rect> taken, double from) { for (double y = from; ; y += CellH) for (double x = 0; x + CellW <= Wide(z) + 1; x += CellW) if (Free(x, y, One, taken, -Slack)) return new Point(x, y); }
-    public static void Apply(Zone z, Dictionary<ZoneItem, Point> plan) { foreach (var (i, p) in plan) { i.X = Math.Round(p.X, 1); i.Y = Math.Round(p.Y, 1); if (!z.Items.Contains(i)) z.Items.Add(i); } }
+    public static void Apply(Zone z, Dictionary<ZoneItem, Point> plan) { foreach (var (i, p) in plan) { i.X = Math.Round(p.X, 1); i.Y = Math.Round(p.Y, 1); if (!z.Items.Contains(i)) { i.HomeX = i.HomeY = null; z.Items.Add(i); } } }
 
     /// <summary>Adds an entry, or moves the one for the same target. Without a position a new one takes the first empty place.</summary>
     public static ZoneItem Put(Zone z, Pin p, Point? at = null)
@@ -78,13 +78,28 @@ public static class Zones
         var i = z.Items.FirstOrDefault(x => Same(x.Target, p.Target)); if (i != null && at == null) return i; i ??= new ZoneItem { Name = p.Name, Target = p.Target, Exe = p.Exe, Aumid = p.Aumid };
         Apply(z, at is { } q ? Plan(z, i, q) : new() { [i] = First(z, z.Items.Select(x => new Rect(Spot(x), One)).ToList(), 0) }); return i;
     }
-    /// <summary>After a change of width: icons that no longer fit beside the others go to the right edge if it is empty there, otherwise further down. All others stay.</summary>
-    /// <param name="was">Where they stood before the change began, so that widening again brings them back.</param>
-    public static void Fit(Zone z, Dictionary<ZoneItem, Point> was)
+    static int Cols(double wide) => Math.Max(1, (int)((wide + 1) / CellW));
+    /// <summary>
+    /// The icons at another width. While everything still fits, all stay where the user put them. Once something does not, all of them move on in reading
+    /// order, left to right and top to bottom; and a wider folder pulls them back up in the same order, if a full row had pushed them down.
+    /// </summary>
+    static Dictionary<ZoneItem, Point> Flow(Dictionary<ZoneItem, Point> home, double from, double to)
     {
-        foreach (var i in z.Items) if (was.TryGetValue(i, out var p)) { i.X = p.X; i.Y = p.Y; } double w = Wide(z); var out_ = Read(z.Items.Where(i => i.X + CellW > w + 1)); var taken = z.Items.Except(out_).Select(i => new Rect(Spot(i), One)).ToList();
-        foreach (var i in out_) { var q = Free(w - CellW, i.Y, One, taken, -Slack) ? new Point(w - CellW, i.Y) : First(z, taken, i.Y); i.X = q.X; i.Y = q.Y; taken.Add(new Rect(q, One)); }
+        int was = Cols(from), now = Cols(to); var rows = home.GroupBy(h => Math.Round(h.Value.Y / CellH)).OrderBy(g => g.Key).ToList(); bool pushed = rows.SkipLast(1).Any(g => g.Count() >= was);
+        if (now > was ? !pushed : home.Values.All(p => p.X + CellW <= to + 1)) return home; int k = 0;
+        // A few units narrower, but still as many beside each other: moving in from the edge is enough, unless that covers another icon.
+        if (now == was) { var near = home.ToDictionary(h => h.Key, h => new Point(Math.Min(h.Value.X, to - CellW), h.Value.Y)); if (near.All(n => Free(n.Value.X, n.Value.Y, One, near.Where(o => o.Key != n.Key).Select(o => new Rect(o.Value, One)), -Slack))) return near; }
+        return rows.SelectMany(g => g.OrderBy(h => h.Value.X)).ToDictionary(h => h.Key, _ => new Point(k % now * CellW, k++ / now * CellH));
     }
+    static Dictionary<ZoneItem, Point>? Home(Zone z) => z.HomeW == null || z.Items.Any(i => i.HomeX == null || i.HomeY == null) ? null : z.Items.ToDictionary(i => i, i => new Point(i.HomeX!.Value, i.HomeY!.Value));
+    /// <summary>Before a change of width. If the icons are not where the last change left them, the user has arranged them since, and that is what counts from now on.</summary>
+    public static void Keep(Zone z)
+    {
+        if (Home(z) is { } h) { var now = Flow(h, z.HomeW!.Value, Wide(z)); if (now.All(n => Math.Abs(n.Value.X - n.Key.X) < 1 && Math.Abs(n.Value.Y - n.Key.Y) < 1)) return; }
+        z.HomeW = Wide(z); foreach (var i in z.Items) { i.HomeX = i.X; i.HomeY = i.Y; }
+    }
+    /// <summary>After a change of width.</summary>
+    public static void Fit(Zone z) { if (Home(z) is { } h) Apply(z, Flow(h, z.HomeW!.Value, Wide(z))); }
     /// <summary>Lines the icons up in rows, in the order they are seen now.</summary>
     public static void Tidy(Zone z) { int cols = Math.Max(1, (int)((Wide(z) + 1) / CellW)), k = 0; foreach (var i in Read(z.Items)) { i.X = k % cols * CellW; i.Y = k / cols * CellH; k++; } }
     public static void Remove(Zone z) { Store.S.Zones.Remove(z); foreach (var m in Store.S.Modes.Values) m.On.Remove(z.Key); Store.Touch(); }
@@ -100,7 +115,7 @@ public sealed class ZoneBoard
 {
     public const double Round = 27;               // corner radius, as the widgets have
     public readonly DesktopLayer Win; readonly List<ZoneView> views = []; ZoneView? active, over; bool sizing; Rect clock; static Settings S => Store.S;
-    ZoneIcon? held, ghost; Vector grab; Point last; ZoneView? shown; Dictionary<ZoneItem, Point> before = []; readonly DispatcherTimer edge = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
+    ZoneIcon? held, ghost; Vector grab; Point last; ZoneView? shown; readonly DispatcherTimer edge = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
     public ZoneBoard(DesktopLayer w) { Win = w; w.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && held != null) { Cancel(); e.Handled = true; } }; edge.Tick += (_, _) => { if (over != null && held != null && Edge(over, last, 6)) Carry(last); }; }
 
     /// <summary>The part of the screen a folder may use.</summary>
@@ -155,8 +170,8 @@ public sealed class ZoneBoard
     }
     public void Resize(ZoneView v, double w, double h)
     {
-        if (active != v) { active = v; sizing = true; v.Z.X = v.P.TX; v.Z.Y = v.P.TY; before = v.Z.Items.ToDictionary(i => i, i => new Point(i.X, i.Y)); } var room = Room; double wide = Math.Round(Math.Clamp(w, Zones.MinW, Math.Max(room.Right - v.Z.X, Zones.MinW)));
-        v.Z.H = Math.Round(Math.Clamp(h, Zones.MinH, Math.Max(room.Bottom - v.Z.Y, Zones.MinH))); if (wide != v.Z.W) { v.Z.W = wide; Zones.Fit(v.Z, before); } Win.Arrange();
+        if (active != v) { active = v; sizing = true; v.Z.X = v.P.TX; v.Z.Y = v.P.TY; Zones.Keep(v.Z); } var room = Room; double wide = Math.Round(Math.Clamp(w, Zones.MinW, Math.Max(room.Right - v.Z.X, Zones.MinW)));
+        v.Z.H = Math.Round(Math.Clamp(h, Zones.MinH, Math.Max(room.Bottom - v.Z.Y, Zones.MinH))); if (wide != v.Z.W) { v.Z.W = wide; Zones.Fit(v.Z); } Win.Arrange();
     }
     /// <summary>Neighbours that made way for the larger folder keep their new places.</summary>
     public void Resized() { if (active == null) return; active = null; sizing = false; foreach (var v in views.Where(v => v.P.On)) Save(v, new Point(v.P.TX, v.P.TY)); Store.Touch(); }

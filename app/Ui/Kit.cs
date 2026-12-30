@@ -125,6 +125,36 @@ public class Btn : Button
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) { base.OnPropertyChanged(e); if (e.Property == IsMouseOverProperty || e.Property == IsKeyboardFocusedProperty) InvalidateVisual(); }
 }
 
+/// <summary>A window onto a longer list, with a slim bar beside it. The bar looks and works like the one of the large folders.</summary>
+public sealed class Scroller : Grid
+{
+    readonly Grid rail; readonly Border thumb; readonly TranslateTransform slide = new(); double length;
+    public double Offset { get; private set; }
+    double Far => Math.Max(length - Height, 0);
+    /// <param name="aside">How far the bar stands outside the list, in the margin of the glass.</param>
+    public Scroller(Theme t, FrameworkElement list, double aside)
+    {
+        // A canvas, because any other panel would cut the list off at its own height before it is moved.
+        list.RenderTransform = slide; var port = new Canvas { ClipToBounds = true, Children = { list } }; port.SizeChanged += (_, e) => list.Width = e.NewSize.Width;
+        thumb = new Border { Width = 4, CornerRadius = new CornerRadius(2), Background = t.Ink2, Opacity = .55, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center };
+        rail = new Grid { Width = 14, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, -aside, 0), Children = { thumb }, Visibility = Visibility.Collapsed }; Children.Add(port); Children.Add(rail); Height = 0;
+        double held = 0; void Slide(double y) => To((y - held) / Math.Max(Height - thumb.Height, 1) * Far, 0);
+        rail.MouseLeftButtonDown += (_, e) => { e.Handled = true; double y = e.GetPosition(rail).Y, top = thumb.Margin.Top; held = y >= top && y <= top + thumb.Height ? y - top : thumb.Height / 2; rail.CaptureMouse(); Slide(y); };
+        rail.MouseMove += (_, e) => { if (rail.IsMouseCaptured) Slide(e.GetPosition(rail).Y); }; rail.MouseLeftButtonUp += (_, e) => { e.Handled = true; rail.ReleaseMouseCapture(); };
+        rail.MouseEnter += (_, _) => Kit.Fade(thumb, .9); rail.MouseLeave += (_, _) => Kit.Fade(thumb, .55);
+    }
+    public void Fit(double height, double length) { Height = height; this.length = length; To(Offset, 0); }
+    /// <summary>Scrolls to this offset, as far as the list goes.</summary>
+    public void To(double to, int ms = 170)
+    {
+        double far = Far; to = Math.Clamp(to, 0, far); rail.Visibility = far > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (far > 1) { thumb.Height = Math.Min(Math.Max(Height * Height / length, 22), Height); thumb.Margin = new Thickness(0, (Height - thumb.Height) * to / far, 0, 0); } if (Math.Abs(to - Offset) < .01) return;
+        Offset = to; slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+    }
+    /// <summary>False if there is nothing to scroll.</summary>
+    public bool Wheel(double by) { if (Far <= 1) return false; To(Offset + by); return true; }
+}
+
 /// <summary>A groove with a drop of glass riding in it.</summary>
 public sealed class GlassSlider : RangeBase
 {

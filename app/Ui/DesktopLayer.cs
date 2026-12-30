@@ -19,7 +19,7 @@ public sealed class DesktopLayer : SceneWindow
     public DesktopLayer(Monitor m, Theme t) : base(m, t, m.Bounds, layered: false)
     {
         widgets = [new WeatherWidget(t), new AgendaWidget(t), new MediaWidget(t), new SystemWidget(t)]; halo = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 10, Opacity = .55, Color = t.Halo.Color }; date = Kit.Text("", 17, t.Sky, Kit.Mid); date.Effect = halo; date.TextTrimming = TextTrimming.None; Scene.Root.Children.Add(date); t.Changed += () => halo.Color = t.Halo.Color; Scene.Clock = glyph; Scene.Root.Background = Brushes.Transparent;
-        foreach (var w in widgets) { w.P = Scene.Add(27); w.P.Body = w.Build(); w.P.Host = new Canvas { Visibility = Visibility.Hidden, Background = Brushes.Transparent }; w.P.Host.Children.Add(w.P.Body); Scene.Root.Children.Add(w.P.Host); w.Resized += Queue; Wire(w); }
+        foreach (var w in widgets) { w.P = Scene.Add(27); w.P.Body = w.Build(); w.P.Host = new Canvas { Visibility = Visibility.Hidden, Background = Brushes.Transparent }; w.P.Host.Children.Add(w.P.Body); Scene.Root.Children.Add(w.P.Host); w.P.Host.MouseWheel += (_, e) => { if (w.Wheel(e.Delta)) e.Handled = true; }; w.Resized += Queue; Wire(w); }
         Zones = new ZoneBoard(this); PreviewMouseDown += (_, e) => { if (Keyboard.FocusedElement is TextBox box && !box.IsMouseOver) Keyboard.ClearFocus(); };   // a click elsewhere ends typing
         MouseRightButtonUp += (_, e) => { var at = e.GetPosition(this); if (!Zones.Menu(at)) Menu(widgets.FirstOrDefault(w => w.P.Host!.IsMouseOver), at); }; PreviewMouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; clock.Tick += (_, _) => Tick(); Tick(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
     }
@@ -32,24 +32,39 @@ public sealed class DesktopLayer : SceneWindow
         try
         {
             var s = Store.S; int d = s.Now.Detail; double size = 168 + (104 - 168) * d / 100.0, cx = Edge + 8 + Dock.Room("left"), cy = 60 + Dock.Room("top"); glyph.Update(DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)); Scene.ClockRect = new Rect(cx - size * .12, cy - size * .1, glyph.Ratio * size + size * .24, size * 1.2);
-            Canvas.SetLeft(date, cx + 3); Canvas.SetTop(date, cy + size * .97); date.Text = DateLine(d); double col = 322 + (356 - 322) * d / 100.0; double[] x = [Edge + Dock.Room("left"), Mon.Width - Edge - col - Dock.Room("right")], y = [cy + size * .97 + 46, Top0 + 20 + Dock.Room("top")];
+            Canvas.SetLeft(date, cx + 3); Canvas.SetTop(date, cy + size * .97); date.Text = DateLine(d); double col = 322 + (356 - 322) * d / 100.0; double[] x = [Edge + Dock.Room("left"), Mon.Width - Edge - col - Dock.Room("right")], first = [cy + size * .97 + 46, Top0 + 20 + Dock.Room("top")];
             // The large folders stay where the user put them, and the widgets flow around them.
-            date.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); Zones.Arrange(new Rect(cx - 4, cy, Math.Max(glyph.Ratio * size, date.DesiredSize.Width) + 8, size * .97 + 28)); var taken = Zones.Taken; double floor = Mon.Height - 10 - Dock.Room("bottom"); var spare = new List<(Widget w, int k, double h)>();
-            double Past(int k, double at, double h) { for (bool again = true; again;) { again = false; foreach (var z in taken) if (z.Right + Gap > x[k] + .1 && z.X - Gap < x[k] + col - .1 && z.Bottom + Gap > at + .1 && z.Y - Gap < at + h - .1) { at = z.Bottom + Gap; again = true; } } return at; }
-            void Set(Widget w, int k, double at, double h) { w.P.Origin = new Point(x[k] + col / 2, Math.Max(at - Gap - 16, 40)); w.P.Target(x[k], at, col, h); y[k] = at + h + Gap; }
+            date.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); Zones.Arrange(new Rect(cx - 4, cy, Math.Max(glyph.Ratio * size, date.DesiredSize.Width) + 8, size * .97 + 28)); var taken = Zones.Taken; double floor = Mon.Height - 10 - Dock.Room("bottom");
+            var order = new List<(Widget w, int k, bool show, double h)>();
             foreach (var w in widgets.OrderBy(w => s.Places[w.Id].Order))
             {
-                int lv = s.Level(w.Id), k = s.Places[w.Id].Right ? 1 : 0; bool show = s.Now.On.GetValueOrDefault(w.Id) && lv >= (s.Lock.ContainsKey(w.Id) ? 0 : w.From); w.Show(lv);
-                if (!show) { w.P.Leave(x[k] + col / 2, Math.Max(y[k] - Gap - 14, 40)); continue; }
-                double h = w.P.Natural(col).Height; if (w == drag && moved) { w.P.TW = col; w.P.TH = h; y[k] += h + Gap; continue; }
-                double at = Past(k, y[k], h); if (at > y[k] && at + h > floor) spare.Add((w, k, h)); else Set(w, k, at, h);
+                int lv = s.Level(w.Id); bool show = s.Now.On.GetValueOrDefault(w.Id) && lv >= (s.Lock.ContainsKey(w.Id) ? 0 : w.From); w.Show(lv); if (w.Given > w.Wish) w.Give(w.Wish);
+                order.Add((w, s.Places[w.Id].Right ? 1 : 0, show, show ? w.P.Natural(col).Height - w.Given * w.Step : 0));
             }
-            // A folder pushed these below the screen; the other side takes them if it has room.
-            foreach (var (w, k, h) in spare) { double other = Past(1 - k, y[1 - k], h); if (other + h <= floor) Set(w, 1 - k, other, h); else Set(w, k, Past(k, y[k], h), h); }
+            double Past(int k, double at, double h) { for (bool again = true; again;) { again = false; foreach (var z in taken) if (z.Right + Gap > x[k] + .1 && z.X - Gap < x[k] + col - .1 && z.Bottom + Gap > at + .1 && z.Y - Gap < at + h - .1) { at = z.Bottom + Gap; again = true; } } return at; }
+            // Places all widgets, each up to so many steps taller than it has to be. Tells who had to go past a folder or to the other side, and how far down they reach.
+            (string way, double low) Flow(int more, bool real)
+            {
+                double[] y = [.. first]; var way = ""; double low = 0; var spare = new List<(Widget w, int k, double h)>();
+                void Set(Widget w, int k, double at, double h) { way += $"{w.Id}{k}{(at > y[k] + .1 ? $"@{at:F0}" : "")} "; low = Math.Max(low, at + h); if (real) { w.P.Origin = new Point(x[k] + col / 2, Math.Max(at - Gap - 16, 40)); w.P.Target(x[k], at, col, h); } y[k] = at + h + Gap; }
+                foreach (var (w, k, show, least) in order)
+                {
+                    if (!show) { if (real) w.P.Leave(x[k] + col / 2, Math.Max(y[k] - Gap - 14, 40)); continue; }
+                    double h = least + Math.Min(more, w.Wish) * w.Step; if (w == drag && moved) { if (real) { w.P.TW = col; w.P.TH = h; } y[k] += h + Gap; continue; }
+                    double at = Past(k, y[k], h); if (at > y[k] && at + h > floor) spare.Add((w, k, h)); else Set(w, k, at, h);
+                }
+                // A folder pushed these below the screen; the other side takes them if it has room.
+                foreach (var (w, k, h) in spare) { double other = Past(1 - k, y[1 - k], h); if (other + h <= floor) Set(w, 1 - k, other, h); else Set(w, k, Past(k, y[k], h), h); }
+                return (way, low);
+            }
+            // A list grows only into free room: it never sends a widget past a folder, to the other side or off the screen.
+            int more = order.Max(o => o.show ? o.w.Wish : 0); if (more > 0) { var least = Flow(0, false); for (; more > 0; more--) { var f = Flow(more, false); if (f.way == least.way && f.low <= Math.Max(floor, least.low) + .1) break; } }
+            foreach (var o in order) if (o.show) o.w.Give(Math.Min(more, o.w.Wish)); Flow(more, true);
             Scene.Retint(); Scene.Wake();
         }
         finally { arranging = false; }
     }
+    internal string DevMemory(string v) => widgets.OfType<SystemWidget>().First().Dev(v) + " || " + string.Join(" ", widgets.Select(w => $"{w.Id} {(w.P.On ? $"{w.P.TX:F0},{w.P.TY:F0} {w.P.TW:F0}x{w.P.TH:F0}" : "off")}"));
     static readonly ChineseLunisolarCalendar Lunar = new();
     static string DateLine(int d)
     {
