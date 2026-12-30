@@ -115,6 +115,16 @@ public static class Apps
         var ext = Directory.Exists(f) ? "" : Path.GetExtension(f).ToLowerInvariant(); var name = ext is ".lnk" or ".url" or ".exe" or ".appref-ms" ? Bare(f) : Path.GetFileName(f.TrimEnd('\\')); var exe = ext == ".exe" ? f : ext == ".lnk" ? ReadLink(f).exe : null;
         return new Pin { Name = name == "" ? f : name, Target = f, Exe = exe?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true ? exe : null };
     }
+    public const string ThisPc = "shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", Home = "shell:::{59031A47-3F72-44A7-89C5-5595FE6B30EE}";
+    /// <summary>What a folder holds, folders first. An empty path stands for the drives of this computer. Slow for large or distant folders, so not for the interface thread.</summary>
+    public static List<AppEntry> Inside(string dir)
+    {
+        if (dir == "") return DriveInfo.GetDrives().Where(d => d.IsReady).Select(d => new AppEntry { Name = $"{(d.VolumeLabel == "" ? "本地磁盘" : d.VolumeLabel)} ({d.Name.TrimEnd('\\')})", Target = d.Name, Kind = "文件夹" }).ToList();
+        return new DirectoryInfo(dir).EnumerateFileSystemInfos().Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0).Take(5000).OrderBy(f => f is FileInfo).ThenBy(f => f.Name, StringComparer.CurrentCulture).Select(f =>
+        {
+            bool file = f is FileInfo, app = file && f.Extension.ToLowerInvariant() is ".lnk" or ".url" or ".exe" or ".appref-ms"; var n = file && app ? Bare(f.FullName) : f.Name; return new AppEntry { Name = n, Target = f.FullName, Kind = !file ? "文件夹" : app ? "应用" : "文件", Initials = Pinyin.Initials(n) };
+        }).ToList();
+    }
     /// <summary>This PC, Recycle Bin and the like, but only those the user has switched on for the desktop.</summary>
     static IEnumerable<AppEntry> SystemIcons(dynamic shell)
     {

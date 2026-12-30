@@ -126,7 +126,7 @@ public sealed class App : Application
     internal static void DevTime() => bars[0].TimeMenu();
     internal static void DevWindows() => bars[0].ListWindows();
     internal static void DevHover(string v) { if (v == "mid") bars[0].DevOpen(); else dock?.DevPoint(v); }
-    internal static void DevPick(string q) => search!.DevPick(q);
+    internal static string DevPick(string q) => search!.DevPick(q);
     internal static void DevSearch(string q) { if (search is not { IsVisible: true }) ToggleSearch(); search!.Type(q); }
     public static void ShowSettings(string? tab = null, bool toggle = false)
     {

@@ -49,6 +49,7 @@ public static unsafe class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint RemoveProp(nint h, string name);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint h, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] public static extern uint GetDoubleClickTime();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string s);
     [DllImport("user32.dll")] public static extern bool RegisterShellHookWindow(nint h);
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(nint h, int id, uint mod, uint vk);
