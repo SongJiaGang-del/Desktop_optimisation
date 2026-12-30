@@ -12,6 +12,7 @@ public static class Dev
 {
     public static uint OnlyPid;                   // for tests: pretend this process owns the only windows
     public static int CaptureError;                // for tests: pretend Windows refuses to capture the wallpaper
+    public static double Room;                    // for tests: how wide the right part of the top bar may get
     public const string Signal = @"Local\Droplet.Dev"; public static bool On;
     public static void Mark(string s) { if (On) Log.Write($"{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms {s}"); }
     public static async void Run()
@@ -42,6 +43,10 @@ public static class Dev
                     case "hover": App.DevHover(v); break;
                     case "only": Loop.DevOnly(v); break;
                     case "state": res.Add(App.DevState()); break;
+                    case "sound": if (v == "menu") App.DevVolume(); else if (v == "mute") Sound.Mute(!Sound.Muted); else if (v != "") App.DevWheel(int.Parse(v)); res.Add($"has {Sound.Has} level {Sound.Level} muted {Sound.Muted}"); break;
+                    case "room": Room = double.Parse(v); Store.Touch(false); App.SetDetail(Store.S.Now.Detail); break;
+                    case "timemenu": App.DevTime(); break;
+                    case "windows": App.DevWindows(); break;
                     case "taskbar": res.Add(Shell.DevBars(v)); break;
                     case "full": res.AddRange(WinList.DevFull()); break;
                     case "capture": CaptureError = v == "" ? 0 : Convert.ToInt32(v, 16); break;
@@ -53,6 +58,8 @@ public static class Dev
                     case "who": res.Add($"{Path.GetFileName(v)} -> {Apps.PinFor(null, v)?.Name ?? "(own icon)"}"); break;
                     case "tray": res.Add(string.Join(" | ", TrayApps.Running().Select(x => $"{x.Name} -> {x.Target}"))); break;
                     case "desk": App.ToggleSearch(true); res.Add($"desktop {Apps.Desk.Count}, apps {Apps.All.Count}: " + string.Join(" ", Apps.Desk.GroupBy(x => x.Kind).Select(g => g.Key + g.Count()))); break;
+                    case "zone": res.Add(App.Desk!.Zones.DevRun(v)); break;
+                    case "pick": App.DevPick(v); break;
                     case "icons": res.Add(await Icons(v)); break;
                     case "timing": res.Add(Loop.Report()); break;
                     case "shot": Shot(v); break;
@@ -77,6 +84,7 @@ public static class Dev
         {
             g.DrawImage(bg, new Rect((w.Bounds.L - m.Bounds.L) / k, (w.Bounds.T - m.Bounds.T) / k, w.Bounds.W / k, w.Bounds.H / k));
             foreach (var s in Application.Current.Windows.OfType<SceneWindow>().Where(s => s.IsVisible && s.Mon.Primary).OrderBy(s => s is DesktopLayer ? 0 : s is SearchWindow or SettingsWindow ? 2 : 1)) { var r = new RenderTargetBitmap((int)(s.ActualWidth * k), (int)(s.ActualHeight * k), 96 * k, 96 * k, PixelFormats.Pbgra32); r.Render((Visual)s.Content); g.DrawImage(r, new Rect(s.Left, s.Top, s.ActualWidth, s.ActualHeight)); }
+            foreach (var s in Application.Current.Windows.OfType<MenuWindow>()) { var r = new RenderTargetBitmap((int)(s.ActualWidth * k), (int)(s.ActualHeight * k), 96 * k, 96 * k, PixelFormats.Pbgra32); r.Render((Visual)s.Content); g.DrawImage(r, new Rect(s.Left, s.Top, s.ActualWidth, s.ActualHeight)); }
         }
         var o = new RenderTargetBitmap((int)m.Width, (int)m.Height, 96, 96, PixelFormats.Pbgra32); o.Render(v); var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(o)); using var fs = File.Create(path); e.Save(fs);
     }

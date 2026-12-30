@@ -9,7 +9,15 @@ namespace Droplet;
 public sealed class ModeState { public int Detail { get; set; } public Dictionary<string, bool> On { get; set; } = []; }
 public sealed class Place { public bool Right { get; set; } public int Order { get; set; } }
 public sealed class City { public string Name { get; set; } = ""; public double Lat { get; set; } public double Lon { get; set; } }
-public sealed class Pin { public string Name { get; set; } = ""; public string Target { get; set; } = ""; public string? Exe { get; set; } public string? Aumid { get; set; } }
+public class Pin { public string Name { get; set; } = ""; public string Target { get; set; } = ""; public string? Exe { get; set; } public string? Aumid { get; set; } }
+/// <summary>An entry in a large folder, and where the user put it (from the top left of the icon area).</summary>
+public sealed class ZoneItem : Pin { public double X { get; set; } public double Y { get; set; } }
+/// <summary>A large folder on the desktop. Position and size are in the units of the main monitor.</summary>
+public sealed class Zone
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8]; public string Name { get; set; } = ""; public double X { get; set; } public double Y { get; set; } public double W { get; set; } = Zones.NewW; public double H { get; set; } = Zones.NewH; public List<ZoneItem> Items { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore] public string Key => "zone:" + Id;   // its switch in ModeState.On; shown unless switched off
+}
 
 public sealed class Settings
 {
@@ -29,12 +37,14 @@ public sealed class Settings
     public int Clarity { get; set; } = 56;
     public int Refract { get; set; } = 70;
     public string Tone { get; set; } = "auto";       // auto, light, dark
+    public string TimeStyle { get; set; } = "full";  // in the top bar: time, day, full (with the year), week (with year and weekday)
     public string Perf { get; set; } = "auto";       // auto, fx, lite
     public City? City { get; set; }
     public bool LocalTodos { get; set; } = true;
     public bool Obsidian { get; set; }
     public List<string> TodoFolders { get; set; } = [];
     public List<Pin>? Pins { get; set; }
+    public List<Zone> Zones { get; set; } = [];      // large folders made by the user
     public bool TaskbarRead { get; set; }            // the Windows taskbar's pins have been taken over
     public int DockSize { get; set; } = 50;          // icon size, 36 to 76
     public string DockSide { get; set; } = "bottom"; // top, left, bottom, right
@@ -49,6 +59,7 @@ public sealed class Settings
 
     [System.Text.Json.Serialization.JsonIgnore] public ModeState Now => Modes[Mode];
     public int Level(string w) => Lock.TryGetValue(w, out var v) ? v : Now.Detail;
+    public bool Shows(Zone z) => Now.Detail >= 5 && Now.On.GetValueOrDefault(z.Key, true);   // below 5 the slider reads "only the time"
 }
 
 /// <summary>Settings file and the "something changed" signal every window listens to.</summary>
@@ -79,7 +90,8 @@ public static class Store
             foreach (var (k, v) in d.Places) s.Places.TryAdd(k, v);
             if (!s.Modes.ContainsKey(s.Mode)) s.Mode = "work"; if (s.DockSide is not ("top" or "left" or "right")) s.DockSide = "bottom";
             // The program folder may have been moved together with its data.
-            foreach (var p in s.Pins ?? []) if (Path.GetFileName(Path.GetDirectoryName(p.Target)) == "pins" && !File.Exists(p.Target)) p.Target = Path.Combine(Dir, "pins", Path.GetFileName(p.Target));
+            s.Zones ??= []; foreach (var z in s.Zones) { z.W = Math.Max(z.W, Zones.MinW); z.H = Math.Max(z.H, Zones.MinH); }
+            foreach (var p in (s.Pins ?? []).Concat(s.Zones.SelectMany(z => z.Items))) if (Path.GetFileName(Path.GetDirectoryName(p.Target)) == "pins" && !File.Exists(p.Target)) p.Target = Path.Combine(Dir, "pins", Path.GetFileName(p.Target));
             S = s;
         }
         catch (Exception e) { Log.Write("settings", e); try { File.Copy(FilePath, FilePath + ".bad", true); } catch { } }

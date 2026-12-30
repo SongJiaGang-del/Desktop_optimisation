@@ -11,7 +11,7 @@ namespace Droplet;
 public sealed class TopBar : SceneWindow
 {
     public const double Reserve = 48; const double Y = 7, Ht = 36;
-    readonly Panel left, right; readonly Panel? mid; readonly Tile icon = new(20); readonly TextBlock title, cpu, down, time, batt; readonly Border battFill; readonly Icon wifi; AppBar? bar;
+    readonly Panel left, right; readonly Panel? mid; readonly Tile icon = new(20); readonly TextBlock title, cpu, down, date, time, batt; readonly Border battFill; readonly Icon wifi, speaker; readonly TextBlock loud; readonly Btn volume; readonly DispatcherTimer quiet = new() { Interval = TimeSpan.FromSeconds(1.4) }; int heard = -1, wheel; AppBar? bar;
     TextBlock word = null!, modeName = null!; Icon modeIcon = null!; StackPanel drops = null!, full = null!; FrameworkElement mini = null!; GlassSlider dial = null!; Segment modes = null!; bool open; readonly DispatcherTimer hover = new(); DateTime clock;
 
     public TopBar(Monitor m, Theme t) : base(m, t, Region(m, 0, 0, m.Width, m.Primary ? 190 : 66))
@@ -19,20 +19,26 @@ public sealed class TopBar : SceneWindow
         title = Kit.Text("桌面", 14, t.Ink, Kit.Mid); title.MaxWidth = 260;
         var name = new Btn(t, Kit.Line(icon, title.M(9)), ListWindows) { Height = 28, Padding = new Thickness(7, 0, 8, 0), Radius = 14 }.Name("打开的窗口"); Scene.Shadow = false;
         left = Scene.Add(18, Cap(m.Primary ? Kit.Line(new Btn(t, Kit.Icon("drop", 20, t.Ink), () => App.MainMenu(false, Under(left!))) { Width = 32, Height = 28, Radius = 14 }.Name("水滴菜单：设置、退出", true), name) : name, m.Primary ? 5 : 8), .06);
-        cpu = Num("", 34); down = Num("", 66); time = Num("", double.NaN); time.FontSize = 15.5; batt = Num("", double.NaN); battFill = new Border { CornerRadius = new CornerRadius(1.5), Background = t.Ink, HorizontalAlignment = HorizontalAlignment.Left }; wifi = Kit.Icon("wifi", 20, t.Ink);
+        cpu = Num("", 34); down = Num("", 66); time = Num("", double.NaN); date = Num("", double.NaN); Rows(time, 16, 17); Rows(date, 11, 12.5); batt = Num("", double.NaN); battFill = new Border { CornerRadius = new CornerRadius(1.5), Background = t.Ink, HorizontalAlignment = HorizontalAlignment.Left }; wifi = Kit.Icon("wifi", 20, t.Ink);
         var body = new Border { BorderBrush = t.Ink, BorderThickness = new Thickness(1.4), CornerRadius = new CornerRadius(4), Padding = new Thickness(1.4), Width = 24, Height = 12, Child = battFill, VerticalAlignment = VerticalAlignment.Center };
         var row = Kit.Line(); right = Scene.Add(18, Cap(row, 9), .06); void At(int lv, FrameworkElement e) => row.Children.Add(lv > 0 ? right.At(lv, e) : e);
         if (m.Primary) { At(66, Stat("CPU", cpu)); At(46, Stat("下行", down)); At(0, Small("up", "后台应用和系统托盘", TrayMenu)); }
         var net = new Btn(t, Kit.Line(wifi), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }.Name("网络和快速设置", true); At(8, net);
+        speaker = Kit.Icon("vol2", 20, t.Ink); loud = Num("", 36).M(4); loud.Visibility = Visibility.Collapsed; volume = new Btn(t, Kit.Line(speaker, loud), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }; At(8, new Grid { Children = { volume } });
+        volume.MouseWheel += (_, e) => { e.Handled = true; Turn(e.Delta); }; volume.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; Sound.Mute(!Sound.Muted); } }; volume.MouseRightButtonUp += (_, e) => { e.Handled = true; VolumeMenu(); };
+        // The number shows only while the volume is being changed, and does not leave from under the pointer.
+        quiet.Tick += (_, _) => { if (volume.IsMouseOver) return; quiet.Stop(); loud.Visibility = Visibility.Collapsed; Arrange(); };
         var bt = new Btn(t, Kit.Line(body, right.At(30, batt.M(6))), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }.Name("电池", true); if (SystemStats.Battery >= 0) At(0, bt);
-        if (m.Primary) At(0, Small("gear", "设置", () => App.ShowSettings(null, true))); At(0, new Btn(t, time, () => Native.Chord(0x5B, 0x4E)) { Height = 26, Padding = new Thickness(6, 0, 6, 0) }.Name("日历和通知", true));
+        if (m.Primary) At(0, Small("gear", "设置", () => App.ShowSettings(null, true))); var when = new Btn(t, Kit.Stack(time, date), () => Native.Chord(0x5B, 0x4E)) { Height = 32, Padding = new Thickness(7, 0, 7, 0) }.Name("日历和通知\n右键选择时间的显示方式", true); At(0, when); when.MouseRightButtonUp += (_, e) => { e.Handled = true; TimeMenu(when); };
         if (m.Primary) { mid = Scene.Add(18, BuildMid(), .06); var h = mid.Host!; h.MouseEnter += (_, _) => Expect(true, 90); h.MouseLeave += (_, e) => { if (!dial.IsMouseCaptured) Expect(false, 420); }; h.MouseWheel += (_, e) => App.SetDetail(Store.S.Now.Detail + Math.Sign(e.Delta) * 4); hover.Tick += (_, _) => { hover.Stop(); if (open != want) { open = want; Kit.Fade(full, open ? 1 : 0, 200); Kit.Fade(mini, open ? 0 : 1, 160); full.IsHitTestVisible = open; mini.IsHitTestVisible = !open; Arrange(); } }; }
         MouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; if (m.Primary) Scene.Extra = _ => { if (App.Desk is { } k) { k.Shade("left", left, 0, 0); k.Shade("right", right, 0, 0); k.Shade("mid", mid!, 0, 0); } return 0; };
-        WinList.Changed += Caption; SystemStats.Tick += Tick; Apps.Loaded += Caption; Caption(); Tick(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
+        WinList.Changed += Caption; SystemStats.Tick += Tick; Apps.Loaded += Caption; Sound.Changed += Hear; Caption(); Tick(); Hear(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
     }
     internal void DevOpen() => Expect(true, 10);
     bool want; void Expect(bool v, int ms) { want = v; hover.Interval = TimeSpan.FromMilliseconds(ms); hover.Stop(); hover.Start(); }
     static Border Cap(FrameworkElement e, double pad) => new() { Height = Ht, Padding = new Thickness(pad, 0, pad, 0), Child = e };
+    /// <summary>The time stands above the date, both centred, with lines close enough together to fit the bar.</summary>
+    static void Rows(TextBlock b, double size, double line) { b.FontSize = size; b.LineHeight = line; b.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; b.HorizontalAlignment = HorizontalAlignment.Center; b.TextAlignment = TextAlignment.Center; }
     TextBlock Num(string s, double w) { var x = Kit.Text(s, 14.5, T.Ink, Kit.Bold, true); x.Width = w; return x; }
     FrameworkElement Stat(string n, TextBlock v) => Kit.Line(Kit.Text(n, 12, T.Ink2), v.M(6)).M(6, 0, 5);
     Btn Small(string i, string n, Action a) => new Btn(T, Kit.Icon(i, 20, T.Ink), a) { Width = 28, Height = 26 }.Name(n, true).M(1, 0, 1);
@@ -46,7 +52,7 @@ public sealed class TopBar : SceneWindow
     }
     public void Arrange()
     {
-        int d = Store.S.Now.Detail; foreach (var p in new[] { left, right }) { p.Reveal(d); double w = p.Natural().Width; p.Target(p == left ? 18 : Mon.Width - 18 - w, Y, w, Ht); }
+        int d = Store.S.Now.Detail; foreach (var p in new[] { left, right }) { p.Reveal(d); double w = p == right ? Dated() : p.Natural().Width; p.Target(p == left ? 18 : Mon.Width - 18 - w, Y, w, Ht); }
         if (mid != null)
         {
             var m = Modes.Now; modeIcon.Kind = m.icon; modeName.Text = m.name; modes.Set(m.id); dial.Value = d; word.Text = Modes.Word(d); int[] at = [0, 20, 40, 60, 84]; for (int i = 0; i < 5; i++) ((Ellipse)drops.Children[i]).Fill = d >= at[i] ? T.Accent : T.Groove;
@@ -54,6 +60,20 @@ public sealed class TopBar : SceneWindow
         }
         Scene.Retint(); Scene.Wake();
     }
+    /// <summary>The ways to show the time, from short to long, with the date part each of them has right now.</summary>
+    public static readonly (string id, string name)[] TimeStyles = [("time", "时间"), ("day", "月日"), ("full", "年月日"), ("week", "加星期")];
+    public static string TimeStyle => TimeStyles.Any(x => x.id == Store.S.TimeStyle) ? Store.S.TimeStyle : "full";
+    static string DatePart(string style, DateTime n) => style switch { "time" => "", "day" => $"{n.Month}/{n.Day}", "week" => $"{n.Year}/{n.Month}/{n.Day} 周{"日一二三四五六"[(int)n.DayOfWeek]}", _ => $"{n.Year}/{n.Month}/{n.Day}" };
+    public static string TimeSample(string style) { var n = DateTime.Now; return $"{DatePart(style, n)} {n:HH:mm}".Trim(); }
+    /// <summary>Fills in the date and returns the width of the right capsule. On a narrow screen the date gets shorter before it reaches its neighbour.</summary>
+    double Dated()
+    {
+        double room; if (mid != null) { mini.Measure(new Size(999, 99)); room = (Mon.Width - mini.DesiredSize.Width) / 2 - 32; } else room = Mon.Width - 50 - left.TW; if (Dev.Room > 0) room = Dev.Room; double w = 0; var n = DateTime.Now;
+        for (int i = Array.FindIndex(TimeStyles, x => x.id == TimeStyle); i >= 0; i--) { var s = DatePart(TimeStyles[i].id, n); date.Text = s; date.Visibility = s == "" ? Visibility.Collapsed : Visibility.Visible; time.M(0, s == "" ? 0 : 1.5); w = right.Natural().Width; if (w <= room) break; }
+        return w;
+    }
+    internal void TimeMenu(FrameworkElement? at = null) => MenuWindow.Show(T, [.. TimeStyles.Select(x => (x.id == TimeStyle ? "check" : "none", TimeSample(x.id), (Action)(() => { Store.S.TimeStyle = x.id; Store.Touch(); }))), ("gear", "外观设置", () => App.ShowSettings("look"))], false, Below(at ?? time), key: "time");
+    RECT Below(FrameworkElement e) { double k = Mon.Scale; var p = e.TranslatePoint(new Point(), this); int x = Place.L + (int)(p.X * k); return new RECT(x, Place.T + (int)(Y * k), x + (int)(e.ActualWidth * k), Place.T + (int)((Y + Ht) * k)); }
     void Caption()
     {
         var w = WinList.All.FirstOrDefault(x => x.H == WinList.Front && x.Mon == Mon.Handle) ?? (Mon.Primary ? null : WinList.All.FirstOrDefault(x => x.Mon == Mon.Handle && !x.Min)); string s = "桌面"; if (w != null) { var a = Dock.Entry(w); s = a.Name; icon.Show(a); }
@@ -64,11 +84,24 @@ public sealed class TopBar : SceneWindow
         cpu.Text = $"{SystemStats.Cpu.Value:F0}%"; down.Text = SystemStats.Rate(SystemStats.Down); var n = DateTime.Now; bool grow = n.Minute != clock.Minute || clock == default; clock = n; time.Text = n.ToString("HH:mm"); var k = SystemStats.Online ? "wifi" : "wifioff"; wifi.Kind = k;
         if (SystemStats.Battery >= 0) { var s = $"{SystemStats.Battery}%"; grow |= batt.Text != s; batt.Text = s; battFill.Width = 18.4 * SystemStats.Battery / 100; } if (grow) Arrange();
     }
-    /// <summary>What used to sit in the notification area. The real one is one click further, for its own menus.</summary>
-    void TrayMenu() => MenuWindow.List(T, [.. TrayApps.Running().Take(18).Select(a => new MenuItem("", a.Name, () => TrayApps.Show(a), a)), new MenuItem("up", "显示系统托盘", Shell.Peek)], false, Under(right));
-    void ListWindows()
+    void Hear()
     {
-        var l = WinList.All.Take(14).ToList(); if (l.Count == 0) { App.Toast("没有打开的窗口"); return; } MenuWindow.Show(T, l.Select(w => ("window", w.Title, (Action)(() => WinList.Activate(w.H)))), false, Under(left));
+        bool first = heard < 0, moved = heard != Sound.Level; heard = Sound.Has ? Sound.Level : -1; volume.Visibility = Sound.Has ? Visibility.Visible : Visibility.Collapsed;
+        speaker.Kind = Sound.Muted ? "mute" : Sound.Level == 0 ? "vol0" : Sound.Level < 50 ? "vol1" : "vol2"; loud.Text = Sound.Muted && !moved ? "静音" : $"{Sound.Level}%"; volume.Name(Sound.Muted ? $"已静音，音量 {Sound.Level}%\n滚轮调节，中键取消静音" : $"音量 {Sound.Level}%\n滚轮调节，中键静音", true);
+        if (!first && Sound.Has) { loud.Visibility = Visibility.Visible; quiet.Stop(); quiet.Start(); } Arrange();
+    }
+    /// <summary>Two percent per notch, like the Windows taskbar. Touchpads send fractions of a notch, which are added up.</summary>
+    void Turn(int delta) { if (Math.Sign(delta) != Math.Sign(wheel)) wheel = 0; wheel += delta; int n = wheel / 60; if (n == 0) return; wheel -= n * 60; Sound.Set(Sound.Level + n); }
+    internal void DevWheel(int d) => volume.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, d) { RoutedEvent = MouseWheelEvent });
+    internal void VolumeMenu()
+    {
+        MenuWindow.Show(T, [(Sound.Muted ? "vol2" : "mute", Sound.Muted ? "取消静音" : "静音", () => Sound.Mute(!Sound.Muted)), ("system", "音量合成器", () => Apps.Open("ms-settings:apps-volume")), ("gear", "声音设置", () => Apps.Open("ms-settings:sound"))], false, Below(volume), key: "volume");
+    }
+    /// <summary>What used to sit in the notification area. The real one is one click further, for its own menus.</summary>
+    void TrayMenu() { if (!Shell.EndPeek()) MenuWindow.List(T, [.. TrayApps.Running().Take(18).Select(a => new MenuItem("", a.Name, () => TrayApps.Show(a), a)), new MenuItem("up", "显示系统托盘", Shell.Peek)], false, Under(right), key: "tray"); }
+    internal void ListWindows()
+    {
+        var l = WinList.All.Take(14).ToList(); if (l.Count == 0) { App.Toast("没有打开的窗口"); return; } MenuWindow.List(T, l.Select(w => new MenuItem("window", w.Title, () => WinList.Activate(w.H), Dock.Entry(w))), false, Under(left), key: "windows");
     }
     RECT Under(Panel p) { double k = Mon.Scale; return new RECT(Place.L + (int)(p.X * k), Place.T + (int)(Y * k), Place.L + (int)((p.X + p.W) * k), Place.T + (int)((Y + Ht) * k)); }
     protected override void OnSourceInitialized(EventArgs e) { base.OnSourceInitialized(e); bar = new AppBar(H, 0x8001); Claim(); }
@@ -76,5 +109,5 @@ public sealed class TopBar : SceneWindow
     public void Verify() => bar?.Verify(Mon.Handle);
     /// <summary>The top bar opens over the Dock, not under it.</summary>
     public void Raise() => Native.SetWindowPos(H, -1, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
-    protected override void OnClosed(EventArgs e) { bar?.Remove(); hover.Stop(); WinList.Changed -= Caption; SystemStats.Tick -= Tick; Apps.Loaded -= Caption; base.OnClosed(e); }
+    protected override void OnClosed(EventArgs e) { bar?.Remove(); hover.Stop(); quiet.Stop(); Sound.Changed -= Hear; WinList.Changed -= Caption; SystemStats.Tick -= Tick; Apps.Loaded -= Caption; base.OnClosed(e); }
 }

@@ -72,6 +72,8 @@ public static class Shell
         if (Safe || st?.TaskbarHidden != true) { Native.Chord(0x5B, 0x42); return; }
         Uncover(); Native.SetForegroundWindow(Native.FindWindow("Shell_TrayWnd", null)); Native.Chord(0x5B, 0x42);
     }
+    /// <summary>Puts the taskbar away again if it is being shown. Returns false if it was not.</summary>
+    public static bool EndPeek() { if (Safe || st?.TaskbarHidden != true || peekUntil == default) return false; peekUntil = default; Hide(); return true; }
     public static void Restore()
     {
         var s = Store.ReadJson<ShellState>(FileName);

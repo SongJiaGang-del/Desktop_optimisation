@@ -30,7 +30,7 @@ public sealed class App : Application
         shellMsg = Native.RegisterWindowMessage("SHELLHOOK"); taskbarMsg = Native.RegisterWindowMessage("TaskbarCreated"); Native.RegisterShellHookWindow(hub.Handle);
         if (!Shell.Safe) { try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--guard {Environment.ProcessId}") { UseShellExecute = false, CreateNoWindow = true })?.Dispose(); } catch (Exception x) { Log.Write("guard", x); Shell.Safe = true; } }
         Listen(Program.Quit, Exit); Listen(Program.ShowUp, () => ShowSettings()); if (Dev.On) Listen(Dev.Signal, Dev.Run);
-        Apps.Start(); SystemStats.Start(); Media.Start(); Weather.Start(); Todos.Start(); WinList.Update(); Dev.Mark("services");
+        Apps.Start(); SystemStats.Start(); Media.Start(); Sound.Start(); Weather.Start(); Todos.Start(); WinList.Update(); Dev.Mark("services");
         Build(); Shell.Apply(); Shell.Gate.Set(); Tray.Show(); Hotkeys(); Dev.Mark("shell applied");
 
         Store.Changed += () => { foreach (var t in Themes.Values) t.Apply(); Relayout(); Loop.RedrawAll(); };
@@ -107,7 +107,7 @@ public sealed class App : Application
     /// <summary>The menu behind the drop in the top bar and the tray icon. Leaving is always one of its entries.</summary>
     public static void MainMenu(bool above, RECT? anchor)
     {
-        var t = Themes[Mons[0].Device]; MenuWindow.Show(t, [("search", "搜索", () => ToggleSearch()), .. Modes.All.Where(m => m.id != Store.S.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => SetMode(m.id)))), ("gear", "设置", () => ShowSettings()), ("task", "任务管理器", () => Apps.Open("taskmgr.exe")), ("exit", "还原并退出", Exit)], above, anchor);
+        var t = Themes[Mons[0].Device]; MenuWindow.Show(t, [("search", "搜索", () => ToggleSearch()), .. Modes.All.Where(m => m.id != Store.S.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => SetMode(m.id)))), ("gear", "设置", () => ShowSettings()), ("task", "任务管理器", () => Apps.Open("taskmgr.exe")), ("exit", "还原并退出", Exit)], above, anchor, key: "main");
     }
     public static void SetMode(string m) { Store.S.Mode = m; Store.Touch(); }
     public static void SetDetail(int d) { Store.S.Now.Detail = Math.Clamp(d, 0, 100); Store.Touch(); }
@@ -116,10 +116,17 @@ public sealed class App : Application
     {
         if (search is { IsVisible: true }) { bool same = search.Desk == desk; search.Dismiss(); if (same) return; } if (search == null) { var m = Mons[0]; search = new SearchWindow(m, Themes[m.Device]); } search.Open(desk);
     }
+    /// <summary>The search window as a picker: what is chosen goes into the large folder, and choosing it again takes it out.</summary>
+    public static void PickFor(Zone z) { if (search is { IsVisible: true }) search.Dismiss(); if (search == null) { var m = Mons[0]; search = new SearchWindow(m, Themes[m.Device]); } search.Open(true, z); }
     internal static string DevState() => $"hotkey ok {HotkeyOk}; tray {Tray.Shown}; resting {Resting}; capture {Wall?.Running} ({Wall?.DevState}); desktop paused {Desk?.Scene.Paused}; bars hidden {string.Join(",", bars.Select(b => b.Concealed))}; dock hidden {dock?.Concealed}; windows {Current.Windows.Count}";
     internal static string DevDock() => dock!.DevList();
     internal static void DevRebuild() => Rebuild();
+    internal static void DevWheel(int d) => bars[0].DevWheel(d);
+    internal static void DevVolume() => bars[0].VolumeMenu();
+    internal static void DevTime() => bars[0].TimeMenu();
+    internal static void DevWindows() => bars[0].ListWindows();
     internal static void DevHover(string v) { if (v == "mid") bars[0].DevOpen(); else dock?.DevPoint(v); }
+    internal static void DevPick(string q) => search!.DevPick(q);
     internal static void DevSearch(string q) { if (search is not { IsVisible: true }) ToggleSearch(); search!.Type(q); }
     public static void ShowSettings(string? tab = null, bool toggle = false)
     {
