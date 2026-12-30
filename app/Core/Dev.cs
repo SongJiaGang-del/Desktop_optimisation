@@ -59,7 +59,7 @@ public static class Dev
                     case "tray": res.Add(string.Join(" | ", TrayApps.Running().Select(x => $"{x.Name} -> {x.Target}"))); break;
                     case "desk": App.ToggleSearch(true); res.Add($"desktop {Apps.Desk.Count}, apps {Apps.All.Count}: " + string.Join(" ", Apps.Desk.GroupBy(x => x.Kind).Select(g => g.Key + g.Count()))); break;
                     case "zone": res.Add(App.Desk!.Zones.DevRun(v)); break;
-                    case "pick": App.DevPick(v); break;
+                    case "pick": res.Add(App.DevPick(v)); break;
                     case "icons": res.Add(await Icons(v)); break;
                     case "timing": res.Add(Loop.Report()); break;
                     case "shot": Shot(v); break;
