@@ -78,7 +78,7 @@ public sealed class Panel
 /// <summary>Draws all panels of one window in a single pass and shows the result through WPF.</summary>
 public sealed unsafe class GlassScene : Grid
 {
-    const int N = 16;
+    const int N = 32;                              // the same number as in Glass.hlsl
     [StructLayout(LayoutKind.Sequential)]
     struct Data
     {

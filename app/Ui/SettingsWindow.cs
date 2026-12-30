@@ -14,15 +14,15 @@ public sealed class SettingsWindow : SceneWindow
 
     public SettingsWindow(Monitor m, Theme t) : base(m, t, Region(m, (m.Width - Wd) / 2 - 40, Math.Max((m.Height - MaxH) / 2 - 30, 60), Wd + 80, MaxH + 60), true, true)
     {
-        Topmost = false; Movable = true; LocationChanged += (_, _) => { if (Native.GetWindowRect(H, out var r)) Scene.MovedTo(r.L, r.T); }; tabs = new Segment(t, [("widgets", "组件", null), ("sources", "待办来源", null), ("look", "外观", null), ("dock", "Dock", null), ("perf", "性能", null), ("system", "系统", null)], tab, v => { tab = v; Fill(); }); var close = new Btn(t, Kit.Icon("close", 18, t.Ink), Dismiss) { Width = 34, Height = 34, Radius = 17 }.Name("关闭").M(10);
+        Topmost = false; Movable = true; LocationChanged += (_, _) => { if (Native.GetWindowRect(H, out var r)) Scene.MovedTo(r.L, r.T); }; tabs = new Segment(t, [("widgets", "组件", null), ("zones", "大文件夹", null), ("sources", "待办来源", null), ("look", "外观", null), ("dock", "Dock", null), ("perf", "性能", null), ("system", "系统", null)], tab, v => { tab = v; Fill(); }); var close = new Btn(t, Kit.Icon("close", 18, t.Ink), Dismiss) { Width = 34, Height = 34, Radius = 17 }.Name("关闭").M(10);
         var scroll = new ScrollViewer { Content = body, MaxHeight = MaxH - 100, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false }.M(6, 14, 6, 2); var inner = Kit.Stack(Kit.Row("*a", tabs, close), scroll).M(18, 18, 18, 18); inner.Width = Wd - 36; p = Scene.Add(30, inner, .34); p.Origin = new Point(Wd / 2 + 40, 0);
         p.Host!.MouseLeftButtonDown += (_, e) => { if (e.GetPosition(p.Host).Y < 66 && e.OriginalSource is not TextBlock) try { DragMove(); } catch (InvalidOperationException) { } }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); }; Store.Changed += Sync; SystemStats.Tick += Power;
     }
     bool ac = true; void Power() { if (IsVisible && ac != SystemStats.OnAc && tab == "perf") Fill(); }
-    string mode = "", style = ""; void Sync() { if (IsVisible && (mode != S.Mode || tab == "look" && style != S.TimeStyle || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
+    string mode = "", style = ""; void Sync() { if (IsVisible && (mode != S.Mode || tab == "look" && style != S.TimeStyle || tab == "zones" || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
     public void Open(string? t = null) { if (t != null) { tab = t; tabs.Set(t); } Fill(); if (!IsVisible) Show(); Scene.Paused = false; Scene.Wake(); Activate(); Native.SetForegroundWindow(H); }
     public void Dismiss() { if (!IsVisible) return; p.On = false; p.W = p.H = 0; Hide(); Scene.Paused = true; }
-    void Fill() { mode = S.Mode; style = S.TimeStyle; ac = SystemStats.OnAc; body.Content = tab switch { "sources" => Sources(), "look" => Look(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
+    void Fill() { mode = S.Mode; style = S.TimeStyle; ac = SystemStats.OnAc; body.Content = tab switch { "zones" => Folders(), "sources" => Sources(), "look" => Look(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
     void Fit() { var z = p.Natural(); p.Target(40, 22, Wd, z.Height); Scene.Retint(); Scene.Wake(); }
 
     // ---- Rows ----
@@ -53,6 +53,13 @@ public sealed class SettingsWindow : SceneWindow
         try { var r = await Weather.Find(q); h.Children.Clear(); if (r.Count == 0) h.Children.Add(Kit.Text("没有找到这个城市，可以试试拼音或英文名", 13, T.Ink2).M(0, 4)); foreach (var (label, city) in r) h.Children.Add(new Btn(T, Kit.Text(label, 14, T.Ink), () => { Keyboard.ClearFocus(); Weather.SetCity(city); Fill(); }) { Height = 34, Radius = 11, Padding = new Thickness(11, 0, 11, 0), HorizontalContentAlignment = HorizontalAlignment.Left }.Name(label)); }
         catch (Exception e) { Log.Write("city: " + e.Message); h.Children.Clear(); h.Children.Add(Kit.Text("暂时连不上天气服务，请检查网络后再试", 13, T.Ink2).M(0, 4)); }
         Fit();
+    }
+    StackPanel Folders()
+    {
+        Btn Act(string text, string name, Action a, double w = 64) => new Btn(T, Kit.Text(text, 13, T.Ink), a) { Width = w, Height = 31, Radius = 11, Rest = T.Fill }.Name(name);
+        var s = Page(Note($"大文件夹放在桌面上，可以装应用、文件夹和文件，位置随意拖动。里面放的只是入口，文件本身不会移动。开关只影响当前的「{Modes.Now.name}」模式。"));
+        foreach (var z in S.Zones) s.Children.Add(Set(Tile.Glyph(T, "grid", 34), z.Name, z.Items.Count == 0 ? "还是空的" : $"{z.Items.Count} 项", Act("添加", $"往「{z.Name}」里添加", () => App.PickFor(z)), Act("删除", $"删除「{z.Name}」", () => Zones.AskRemove(T, z)).M(8, 0, 16), new Switch(T, S.Now.On.GetValueOrDefault(z.Key, true), z.Name, v => { S.Now.On[z.Key] = v; Store.Touch(); })));
+        s.Children.Add(Set(Tile.Glyph(T, "plus", 34), "新建大文件夹", "也可以在桌面空白处点右键", Act("新建", "新建大文件夹", () => { if (App.Desk?.Zones.New(rename: false) is { } z) App.Toast($"「{z.Name}」已放到桌面上，双击名称可以改名"); }))); return s;
     }
     StackPanel Sources()
     {

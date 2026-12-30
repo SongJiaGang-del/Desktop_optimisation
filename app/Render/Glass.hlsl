@@ -1,5 +1,5 @@
 // Port of design/src/shaders.js. Output is premultiplied: shadow outside the glass, solid colour inside.
-#define N 16
+#define N 32
 cbuffer Glass : register(b0) {
     float2 Res; float2 Origin;        // surface size, and its top-left inside the wallpaper, device px
     float2 Wall; float2 Light;        // wallpaper size in device px, light direction

@@ -92,7 +92,7 @@ public static class Apps
                 if ((File.GetAttributes(f) & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue; bool dir = Directory.Exists(f); var ext = dir ? "" : Path.GetExtension(f).ToLowerInvariant(); string target = "", args = "";
                 if (ext == ".lnk") { dynamic lnk = ws.CreateShortcut(f); target = lnk.TargetPath ?? ""; args = lnk.Arguments ?? ""; }
                 bool app = ext is ".url" or ".exe" or ".bat" or ".cmd" or ".appref-ms" || (ext == ".lnk" && (target == "" || target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))), link = ext == ".lnk";
-                var n = dir ? Path.GetFileName(f) : app || link ? Regex.Replace(Path.GetFileNameWithoutExtension(f), @"(\.exe)?\s*-\s*快捷方式$|\.exe$", "").Trim() : Path.GetFileName(f);
+                var n = !dir && (app || link) ? Bare(f) : Path.GetFileName(f);
                 var a = new AppEntry { Name = n, Target = f, Exe = link && app && target != "" ? target : ext == ".exe" ? f : null, HasArgs = args != "", Kind = app ? "应用" : link ? "桌面" : dir ? "文件夹" : "文件", Link = ext == ".url" ? File.ReadLines(f).FirstOrDefault(x => x.StartsWith("URL=", StringComparison.OrdinalIgnoreCase))?[4..].Trim() : null }; a.Initials = Pinyin.Initials(n); desk.Add(a); if (app || link) Add(a);
             }
             catch { }
@@ -105,6 +105,15 @@ public static class Apps
             }
             catch { }
         var rank = new[] { "系统", "应用", "桌面", "文件夹", "文件" }; return (list, desk.OrderBy(a => Array.IndexOf(rank, a.Kind)).ToList());
+    }
+    /// <summary>A shortcut's or program's name as people read it.</summary>
+    static string Bare(string f) => Regex.Replace(Path.GetFileNameWithoutExtension(f), @"(\.exe)?\s*-\s*快捷方式$|\.exe$", "").Trim();
+    /// <summary>An entry for something that was dropped here or picked in a dialog.</summary>
+    public static Pin FromPath(string f)
+    {
+        if (Desk.Concat(All).FirstOrDefault(a => Same(a.Target, f)) is { } known) return known.ToPin();
+        var ext = Directory.Exists(f) ? "" : Path.GetExtension(f).ToLowerInvariant(); var name = ext is ".lnk" or ".url" or ".exe" or ".appref-ms" ? Bare(f) : Path.GetFileName(f.TrimEnd('\\')); var exe = ext == ".exe" ? f : ext == ".lnk" ? ReadLink(f).exe : null;
+        return new Pin { Name = name == "" ? f : name, Target = f, Exe = exe?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true ? exe : null };
     }
     /// <summary>This PC, Recycle Bin and the like, but only those the user has switched on for the desktop.</summary>
     static IEnumerable<AppEntry> SystemIcons(dynamic shell)

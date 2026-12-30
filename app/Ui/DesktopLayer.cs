@@ -10,17 +10,18 @@ using System.Windows.Threading;
 
 namespace Droplet;
 
-/// <summary>Clock and widgets. Sits above the wallpaper and below every app window.</summary>
+/// <summary>Clock, widgets and the large folders. Sits above the wallpaper and below every app window.</summary>
 public sealed class DesktopLayer : SceneWindow
 {
-    const double Gap = 14, Edge = 26, Top0 = 46;
-    readonly List<Widget> widgets; readonly TextBlock date; readonly ClockGlyph glyph = new(); readonly DropShadowEffect halo; readonly DispatcherTimer clock = new(DispatcherPriority.Normal); Widget? drag; Point grab, from; bool moved, arranging, queued;
+    const double Gap = 14, Top0 = 46; internal const double Edge = 26;
+    public readonly ZoneBoard Zones; readonly List<Widget> widgets; readonly TextBlock date; readonly ClockGlyph glyph = new(); readonly DropShadowEffect halo; readonly DispatcherTimer clock = new(DispatcherPriority.Normal); Widget? drag; Point grab, from; bool moved, arranging, queued;
 
     public DesktopLayer(Monitor m, Theme t) : base(m, t, m.Bounds, layered: false)
     {
         widgets = [new WeatherWidget(t), new AgendaWidget(t), new MediaWidget(t), new SystemWidget(t)]; halo = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 10, Opacity = .55, Color = t.Halo.Color }; date = Kit.Text("", 17, t.Sky, Kit.Mid); date.Effect = halo; date.TextTrimming = TextTrimming.None; Scene.Root.Children.Add(date); t.Changed += () => halo.Color = t.Halo.Color; Scene.Clock = glyph; Scene.Root.Background = Brushes.Transparent;
         foreach (var w in widgets) { w.P = Scene.Add(27); w.P.Body = w.Build(); w.P.Host = new Canvas { Visibility = Visibility.Hidden, Background = Brushes.Transparent }; w.P.Host.Children.Add(w.P.Body); Scene.Root.Children.Add(w.P.Host); w.Resized += Queue; Wire(w); }
-        MouseRightButtonUp += (_, e) => Menu(widgets.FirstOrDefault(w => w.P.Host!.IsMouseOver)); PreviewMouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; clock.Tick += (_, _) => Tick(); Tick(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
+        Zones = new ZoneBoard(this); PreviewMouseDown += (_, e) => { if (Keyboard.FocusedElement is TextBox box && !box.IsMouseOver) Keyboard.ClearFocus(); };   // a click elsewhere ends typing
+        MouseRightButtonUp += (_, e) => { var at = e.GetPosition(this); if (!Zones.Menu(at)) Menu(widgets.FirstOrDefault(w => w.P.Host!.IsMouseOver), at); }; PreviewMouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; clock.Tick += (_, _) => Tick(); Tick(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
     }
     void Tick() { var n = DateTime.Now; glyph.Update(n.ToString("HH:mm", CultureInfo.InvariantCulture)); clock.Interval = TimeSpan.FromMilliseconds(60_020 - n.Second * 1000 - n.Millisecond); clock.Start(); if (IsLoaded) Arrange(); }
     void Queue() { if (arranging || queued) return; queued = true; Dispatcher.BeginInvoke(() => { queued = false; Arrange(); }, DispatcherPriority.Loaded); }
@@ -32,12 +33,19 @@ public sealed class DesktopLayer : SceneWindow
         {
             var s = Store.S; int d = s.Now.Detail; double size = 168 + (104 - 168) * d / 100.0, cx = Edge + 8 + Dock.Room("left"), cy = 60 + Dock.Room("top"); glyph.Update(DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)); Scene.ClockRect = new Rect(cx - size * .12, cy - size * .1, glyph.Ratio * size + size * .24, size * 1.2);
             Canvas.SetLeft(date, cx + 3); Canvas.SetTop(date, cy + size * .97); date.Text = DateLine(d); double col = 322 + (356 - 322) * d / 100.0; double[] x = [Edge + Dock.Room("left"), Mon.Width - Edge - col - Dock.Room("right")], y = [cy + size * .97 + 46, Top0 + 20 + Dock.Room("top")];
+            // The large folders stay where the user put them, and the widgets flow around them.
+            date.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); Zones.Arrange(new Rect(cx - 4, cy, Math.Max(glyph.Ratio * size, date.DesiredSize.Width) + 8, size * .97 + 28)); var taken = Zones.Taken; double floor = Mon.Height - 10 - Dock.Room("bottom"); var spare = new List<(Widget w, int k, double h)>();
+            double Past(int k, double at, double h) { for (bool again = true; again;) { again = false; foreach (var z in taken) if (z.Right + Gap > x[k] + .1 && z.X - Gap < x[k] + col - .1 && z.Bottom + Gap > at + .1 && z.Y - Gap < at + h - .1) { at = z.Bottom + Gap; again = true; } } return at; }
+            void Set(Widget w, int k, double at, double h) { w.P.Origin = new Point(x[k] + col / 2, Math.Max(at - Gap - 16, 40)); w.P.Target(x[k], at, col, h); y[k] = at + h + Gap; }
             foreach (var w in widgets.OrderBy(w => s.Places[w.Id].Order))
             {
                 int lv = s.Level(w.Id), k = s.Places[w.Id].Right ? 1 : 0; bool show = s.Now.On.GetValueOrDefault(w.Id) && lv >= (s.Lock.ContainsKey(w.Id) ? 0 : w.From); w.Show(lv);
                 if (!show) { w.P.Leave(x[k] + col / 2, Math.Max(y[k] - Gap - 14, 40)); continue; }
-                w.P.Origin = new Point(x[k] + col / 2, Math.Max(y[k] - Gap - 16, 40)); double h = w.P.Natural(col).Height; if (w != drag || !moved) w.P.Target(x[k], y[k], col, h); else { w.P.TW = col; w.P.TH = h; } y[k] += h + Gap;
+                double h = w.P.Natural(col).Height; if (w == drag && moved) { w.P.TW = col; w.P.TH = h; y[k] += h + Gap; continue; }
+                double at = Past(k, y[k], h); if (at > y[k] && at + h > floor) spare.Add((w, k, h)); else Set(w, k, at, h);
             }
+            // A folder pushed these below the screen; the other side takes them if it has room.
+            foreach (var (w, k, h) in spare) { double other = Past(1 - k, y[1 - k], h); if (other + h <= floor) Set(w, 1 - k, other, h); else Set(w, k, Past(k, y[k], h), h); }
             Scene.Retint(); Scene.Wake();
         }
         finally { arranging = false; }
@@ -74,15 +82,17 @@ public sealed class DesktopLayer : SceneWindow
         void End() { if (drag != w) return; drag = null; System.Windows.Controls.Panel.SetZIndex(h, 0); if (moved) { moved = false; Store.Touch(); } }
         h.MouseLeftButtonUp += (_, _) => { h.ReleaseMouseCapture(); End(); }; h.LostMouseCapture += (_, _) => End();
     }
-    static bool Inside(DependencyObject? o) { for (; o != null; o = o is Visual ? VisualTreeHelper.GetParent(o) : null) if (o is ButtonBase or RangeBase or TextBoxBase) return true; return false; }
-    void Menu(Widget? w)
+    internal static bool Inside(DependencyObject? o) { for (; o != null; o = o is Visual ? VisualTreeHelper.GetParent(o) : null) if (o is ButtonBase or RangeBase or TextBoxBase) return true; return false; }
+    /// <summary>Takes the keyboard for typing a name or for a dialog. The window stays below all others.</summary>
+    public void Front() { Activate(); Native.SetForegroundWindow(H); }
+    void Menu(Widget? w, Point at)
     {
         var s = Store.S; if (w != null)
         {
             bool l = s.Lock.ContainsKey(w.Id);
             MenuWindow.Show(T, [(l ? "unlock" : "lock", l ? "跟随信息度滑杆" : "锁定详细程度", () => { if (l) s.Lock.Remove(w.Id); else s.Lock[w.Id] = s.Now.Detail; Store.Touch(); }), ("hide", $"在{Modes.Now.name}模式中隐藏", () => { s.Now.On[w.Id] = false; Store.Touch(); App.Toast($"已隐藏{w.Name}，可在设置里重新打开"); }), ("gear", "设置", () => App.ShowSettings("widgets"))]); return;
         }
-        MenuWindow.Show(T, [("search", "搜索", () => App.ToggleSearch()), .. Modes.All.Where(m => m.id != s.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => App.SetMode(m.id)))), ("files", "查看桌面上的全部项目", () => App.ToggleSearch(true)), ("gear", "设置", () => App.ShowSettings()), ("exit", "还原并退出", App.Exit)]);
+        MenuWindow.Show(T, [("search", "搜索", () => App.ToggleSearch()), .. Modes.All.Where(m => m.id != s.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => App.SetMode(m.id)))), ("files", "查看桌面上的全部项目", () => App.ToggleSearch(true)), ("grid", "新建大文件夹", () => Zones.New(new Point(at.X - 40, at.Y - 24))), ("gear", "设置", () => App.ShowSettings()), ("exit", "还原并退出", App.Exit)]);
     }
 
     // ---- Staying at the bottom ----

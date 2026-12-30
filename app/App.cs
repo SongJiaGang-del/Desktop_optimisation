@@ -116,6 +116,8 @@ public sealed class App : Application
     {
         if (search is { IsVisible: true }) { bool same = search.Desk == desk; search.Dismiss(); if (same) return; } if (search == null) { var m = Mons[0]; search = new SearchWindow(m, Themes[m.Device]); } search.Open(desk);
     }
+    /// <summary>The search window as a picker: what is chosen goes into the large folder, and choosing it again takes it out.</summary>
+    public static void PickFor(Zone z) { if (search is { IsVisible: true }) search.Dismiss(); if (search == null) { var m = Mons[0]; search = new SearchWindow(m, Themes[m.Device]); } search.Open(true, z); }
     internal static string DevState() => $"hotkey ok {HotkeyOk}; tray {Tray.Shown}; resting {Resting}; capture {Wall?.Running} ({Wall?.DevState}); desktop paused {Desk?.Scene.Paused}; bars hidden {string.Join(",", bars.Select(b => b.Concealed))}; dock hidden {dock?.Concealed}; windows {Current.Windows.Count}";
     internal static string DevDock() => dock!.DevList();
     internal static void DevRebuild() => Rebuild();
@@ -124,6 +126,7 @@ public sealed class App : Application
     internal static void DevTime() => bars[0].TimeMenu();
     internal static void DevWindows() => bars[0].ListWindows();
     internal static void DevHover(string v) { if (v == "mid") bars[0].DevOpen(); else dock?.DevPoint(v); }
+    internal static void DevPick(string q) => search!.DevPick(q);
     internal static void DevSearch(string q) { if (search is not { IsVisible: true }) ToggleSearch(); search!.Type(q); }
     public static void ShowSettings(string? tab = null, bool toggle = false)
     {
