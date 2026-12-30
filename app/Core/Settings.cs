@@ -11,11 +11,13 @@ public sealed class Place { public bool Right { get; set; } public int Order { g
 public sealed class City { public string Name { get; set; } = ""; public double Lat { get; set; } public double Lon { get; set; } }
 public class Pin { public string Name { get; set; } = ""; public string Target { get; set; } = ""; public string? Exe { get; set; } public string? Aumid { get; set; } }
 /// <summary>An entry in a large folder, and where the user put it (from the top left of the icon area).</summary>
-public sealed class ZoneItem : Pin { public double X { get; set; } public double Y { get; set; } }
+public sealed class ZoneItem : Pin { public double X { get; set; } public double Y { get; set; } public double? HomeX { get; set; } public double? HomeY { get; set; } }   // Home: see Zone.HomeW
 /// <summary>A large folder on the desktop. Position and size are in the units of the main monitor.</summary>
 public sealed class Zone
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8]; public string Name { get; set; } = ""; public double X { get; set; } public double Y { get; set; } public double W { get; set; } = Zones.NewW; public double H { get; set; } = Zones.NewH; public List<ZoneItem> Items { get; set; } = [];
+    /// <summary>Width of the icon area when the user last arranged the icons, whose places then are in HomeX and HomeY. Any other width is laid out from there.</summary>
+    public double? HomeW { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string Key => "zone:" + Id;   // its switch in ModeState.On; shown unless switched off
 }
 

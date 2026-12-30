@@ -15,6 +15,12 @@ public abstract class Widget(Theme t, string id, string name, string icon, int f
     public abstract void Refresh();
     public void Show(int level) { Level = level; Refresh(); P.Reveal(level); }
     protected void Grow() => Resized?.Invoke();
+    /// <summary>How many steps taller this widget would like to be, and how many the layout gave it.</summary>
+    public int Wish { get; protected set; } public int Given { get; private set; } public double Step { get; protected init; }
+    public void Give(int steps) { if (steps == Given) return; Given = steps; Stretched(); }
+    protected virtual void Stretched() { }
+    /// <summary>The mouse wheel over this widget. False if there is nothing to scroll.</summary>
+    public virtual bool Wheel(int delta) => false;
     protected static Border Pad(FrameworkElement c) => new() { Padding = new Thickness(20, 18, 20, 18), Child = c };
 }
 
@@ -95,23 +101,49 @@ public sealed class MediaWidget(Theme t) : Widget(t, "media", "音乐", "media",
     void Time() { if (!Media.Has || seek.IsMouseCaptured) return; now.Text = F(Media.Position); len.Text = F(Media.Length); if (Media.Length > TimeSpan.Zero) seek.Value = Media.Position / Media.Length * 1000; }
 }
 
-public sealed class SystemWidget(Theme t) : Widget(t, "system", "系统状态", "system", 38)
+public sealed class SystemWidget : Widget
 {
-    readonly List<Cell> cells = []; TextBlock down = null!, up = null!; NetLine net = null!; StackPanel top = null!; string sig = ""; readonly Dictionary<string, AppEntry> names = [];
+    /// <summary>Rows of the memory list: always this many in view, and this many to scroll through. The layout adds more to the view where the column has room.</summary>
+    const int Few = 3, Many = 20;
+    readonly List<Cell> cells = []; TextBlock down = null!, up = null!; NetLine net = null!; readonly StackPanel list = new(); readonly List<MemoryRow> rows = []; Scroller scroll = null!; FrameworkElement block = null!; object? seen; int count; readonly Dictionary<string, AppEntry> names = [];
+    public SystemWidget(Theme t) : base(t, "system", "系统状态", "system", 38) => Step = MemoryRow.High;
     public override FrameworkElement Build()
     {
         var g = new Grid(); void Add(string n, Metric m) { var c = new Cell(T, n, m); if (cells.Count > 0) c.M(9); g.ColumnDefinitions.Add(new ColumnDefinition()); g.Children.Add(c.Col(cells.Count)); cells.Add(c); } Add("CPU", SystemStats.Cpu); Add("显卡", SystemStats.Gpu); Add("内存", SystemStats.Mem);
         down = Kit.Text("", 14, T.Ink, Kit.Bold, true); up = Kit.Text("", 14, T.Ink, Kit.Bold, true); down.Width = up.Width = 76; up.TextAlignment = TextAlignment.Right; var ul = Kit.Text("上行", 12, T.Ink2); ul.HorizontalAlignment = HorizontalAlignment.Right; net = new NetLine(T) { Height = 36 }.M(10, 0, 10);
-        var row = P.At(70, Kit.Row("a*a", Kit.Stack(Kit.Text("下行", 12, T.Ink2), down), net, Kit.Stack(ul, up))).M(0, 13); top = P.At(88, new StackPanel()); SystemStats.Tick += Refresh; Undo = () => SystemStats.Tick -= Refresh; return Pad(Kit.Stack(g, row, top));
+        var row = P.At(70, Kit.Row("a*a", Kit.Stack(Kit.Text("下行", 12, T.Ink2), down), net, Kit.Stack(ul, up))).M(0, 13); scroll = new Scroller(T, list, 19); block = Kit.Stack(Kit.Rule(T, 13, 8), scroll); block.Visibility = Visibility.Collapsed; var top = P.At(88, Kit.Stack(block));
+        SystemStats.Tick += Refresh; Apps.Loaded += Again; Undo = () => { SystemStats.Tick -= Refresh; Apps.Loaded -= Again; }; return Pad(Kit.Stack(g, row, top));
     }
+    void Again() { names.Clear(); seen = null; }   // the installed apps are known now, so better names and icons may be too
     public override void Refresh()
     {
-        SystemStats.WantTop = Level >= 88; foreach (var c in cells) c.Update(Level >= 58); down.Text = SystemStats.Rate(SystemStats.Down); up.Text = SystemStats.Rate(SystemStats.Up); net.InvalidateVisual();
-        var s = string.Join("|", SystemStats.Top.Select(x => $"{x.name}{x.mb / 50:F0}")) + (Level >= 88); if (s == sig) return; sig = s; top.Children.Clear();
-        if (SystemStats.Top.Count > 0) top.Children.Add(Kit.Rule(T, 13, 7));
-        foreach (var (n, exe, mb) in SystemStats.Top) { var a = exe != null ? names.TryGetValue(exe, out var e) ? e : names[exe] = Apps.ForExe(null, exe, n) : null; top.Children.Add(Kit.Row("a*a", a != null ? new Tile(20, a) : new Border { Width = 20, Height = 20 }, Kit.Text(a?.Name ?? n, 14, T.Ink).M(10), Kit.Text(mb >= 1000 ? $"{mb / 1024:F1} GB" : $"{mb:F0} MB", 12, T.Ink2, null, true)).M(0, 5, 0, 5)); }
-        Grow();
+        SystemStats.WantTop = Level >= 88 && P.On; foreach (var c in cells) c.Update(Level >= 58); down.Text = SystemStats.Rate(SystemStats.Down); up.Text = SystemStats.Rate(SystemStats.Up); net.InvalidateVisual();
+        bool more = false; if (Level >= 88 && !ReferenceEquals(seen, SystemStats.Top)) { seen = SystemStats.Top; int was = count; Fill(); more = was != count; }
+        Wish = Level >= 88 ? Math.Max(Math.Min(count, 4 + (Level - 88) / 3) - Few, 0) : 0; if (more) { Stretched(); Grow(); }
     }
+    void Fill()
+    {
+        AppEntry? App(string n, string? exe) => exe == null ? null : names.TryGetValue(exe, out var e) ? e : names[exe] = Apps.ForExe(null, exe, n);
+        // Steps of 10 MB, so that the figures and the order do not flicker.
+        var l = SystemStats.Top.Select(x => (app: App(x.name, x.exe), x.name, x.mb)).GroupBy(x => x.app?.Name ?? x.name).Select(g => (name: g.Key, g.First().app, mb: Math.Round(g.Sum(x => x.mb) / 10) * 10)).OrderByDescending(x => x.mb).ThenBy(x => x.name, StringComparer.Ordinal).Take(Many).ToList();
+        while (rows.Count < l.Count) { var r = new MemoryRow(T); rows.Add(r); list.Children.Add(r); } for (int i = 0; i < rows.Count; i++) { rows[i].Visibility = i < l.Count ? Visibility.Visible : Visibility.Collapsed; if (i < l.Count) rows[i].Show(l[i].name, l[i].app, l[i].mb); }
+        count = l.Count; block.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+    protected override void Stretched() => scroll.Fit(Math.Min(count, Few + Given) * MemoryRow.High, count * MemoryRow.High);
+    public override bool Wheel(int delta) => Level >= 88 && scroll.Wheel(-delta / 120.0 * 3 * MemoryRow.High);
+    internal string Dev(string v)
+    {
+        if (v.StartsWith("wheel ")) Wheel(int.Parse(v[6..])); if (v == "cold") { names.Clear(); var w = System.Diagnostics.Stopwatch.StartNew(); Fill(); double a = w.Elapsed.TotalMilliseconds; Fill(); return $"first {a:F1} ms, again {w.Elapsed.TotalMilliseconds - a:F1} ms"; } return $"level {Level} in view {scroll.Height / MemoryRow.High:F0} of {count}, wish {Wish}, given {Given}, offset {scroll.Offset:F0}, box {P.TX:F0},{P.TY:F0} {P.TW:F0}x{P.TH:F0}: {string.Join(" / ", rows.Take(count).Select(r => r.Label))}";
+    }
+}
+
+/// <summary>A program and the memory it uses.</summary>
+public sealed class MemoryRow : Grid
+{
+    public const double High = 24; readonly Tile tile = new(18); readonly Border none; readonly TextBlock name, size; AppEntry? app;
+    internal string Label => $"{name.Text} {size.Text}{(app == null ? " (no icon)" : "")}";
+    public MemoryRow(Theme t) { Height = High; name = Kit.Text("", 14, t.Ink).M(10, 0, 10); size = Kit.Text("", 12, t.Ink2, null, true); none = Tile.Glyph(t, "system", 18); Children.Add(Kit.Row("a*a", new Grid { Children = { none, tile } }, name, size)); }
+    public void Show(string n, AppEntry? a, double mb) { name.Text = n; size.Text = mb >= 1000 ? $"{mb / 1024:F1} GB" : $"{mb:F0} MB"; tile.Visibility = a != null ? Visibility.Visible : Visibility.Hidden; none.Visibility = a == null ? Visibility.Visible : Visibility.Hidden; if (a != null && a != app) tile.Show(a); app = a; }
 }
 
 /// <summary>A reading whose recent history fills the cell like liquid.</summary>

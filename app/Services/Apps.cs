@@ -249,9 +249,9 @@ public sealed class Tile : Border
     static readonly Brush Light = Make(); static Brush Make() { var b = new LinearGradientBrush(Colors.White, Color.FromRgb(234, 238, 242), 90); b.Freeze(); return b; }
     readonly Image img = new() { Stretch = Stretch.Uniform };
     AppEntry? app;
-    public Tile(double size) { Width = Height = size; CornerRadius = new CornerRadius(size * .28); Clip = new RectangleGeometry(new Rect(0, 0, size, size), size * .28, size * .28); Background = Light; Child = img; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); }
+    public Tile(double size) { Width = Height = size; CornerRadius = new CornerRadius(size * .28); Clip = new RectangleGeometry(new Rect(0, 0, size, size), size * .28, size * .28); Background = Light; Child = img; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); Unloaded += (_, _) => { if (app != null) app.ArtReady -= Draw; }; }
     public Tile(double size, AppEntry a) : this(size) => Show(a);
-    public void Show(AppEntry a) { if (app != null) app.ArtReady -= Draw; app = a; a.ArtReady += Draw; Unloaded += (_, _) => a.ArtReady -= Draw; Draw(); }
+    public void Show(AppEntry a) { if (app != null) app.ArtReady -= Draw; app = a; a.ArtReady += Draw; Draw(); }
     void Draw()
     {
         var a = app?.Art; img.Source = a?.Image; if (a == null) return;
