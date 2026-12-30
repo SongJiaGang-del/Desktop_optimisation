@@ -14,7 +14,7 @@ public sealed class SettingsWindow : SceneWindow
 
     public SettingsWindow(Monitor m, Theme t) : base(m, t, Region(m, (m.Width - Wd) / 2 - 40, Math.Max((m.Height - MaxH) / 2 - 30, 60), Wd + 80, MaxH + 60), true, true)
     {
-        Topmost = false; Movable = true; LocationChanged += (_, _) => { if (Native.GetWindowRect(H, out var r)) Scene.MovedTo(r.L, r.T); }; tabs = new Segment(t, [("widgets", "组件", null), ("sources", "待办来源", null), ("look", "外观", null), ("perf", "性能", null), ("system", "系统", null)], tab, v => { tab = v; Fill(); }); var close = new Btn(t, Kit.Icon("close", 18, t.Ink), Dismiss) { Width = 34, Height = 34, Radius = 17 }.Name("关闭").M(10);
+        Topmost = false; Movable = true; LocationChanged += (_, _) => { if (Native.GetWindowRect(H, out var r)) Scene.MovedTo(r.L, r.T); }; tabs = new Segment(t, [("widgets", "组件", null), ("sources", "待办来源", null), ("look", "外观", null), ("dock", "Dock", null), ("perf", "性能", null), ("system", "系统", null)], tab, v => { tab = v; Fill(); }); var close = new Btn(t, Kit.Icon("close", 18, t.Ink), Dismiss) { Width = 34, Height = 34, Radius = 17 }.Name("关闭").M(10);
         var scroll = new ScrollViewer { Content = body, MaxHeight = MaxH - 100, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false }.M(6, 14, 6, 2); var inner = Kit.Stack(Kit.Row("*a", tabs, close), scroll).M(18, 18, 18, 18); inner.Width = Wd - 36; p = Scene.Add(30, inner, .34); p.Origin = new Point(Wd / 2 + 40, 0);
         p.Host!.MouseLeftButtonDown += (_, e) => { if (e.GetPosition(p.Host).Y < 66 && e.OriginalSource is not TextBlock) try { DragMove(); } catch (InvalidOperationException) { } }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); }; Store.Changed += Sync; SystemStats.Tick += Power;
     }
@@ -22,7 +22,7 @@ public sealed class SettingsWindow : SceneWindow
     string mode = ""; void Sync() { if (IsVisible && (mode != S.Mode || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
     public void Open(string? t = null) { if (t != null) { tab = t; tabs.Set(t); } Fill(); if (!IsVisible) Show(); Scene.Paused = false; Scene.Wake(); Activate(); Native.SetForegroundWindow(H); }
     public void Dismiss() { if (!IsVisible) return; p.On = false; p.W = p.H = 0; Hide(); Scene.Paused = true; }
-    void Fill() { mode = S.Mode; ac = SystemStats.OnAc; body.Content = tab switch { "sources" => Sources(), "look" => Look(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
+    void Fill() { mode = S.Mode; ac = SystemStats.OnAc; body.Content = tab switch { "sources" => Sources(), "look" => Look(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
     void Fit() { var z = p.Natural(); p.Target(40, 22, Wd, z.Height); Scene.Retint(); Scene.Wake(); }
 
     // ---- Rows ----
@@ -70,13 +70,28 @@ public sealed class SettingsWindow : SceneWindow
         var s = Page(Note($"当前{(SystemStats.OnAc ? "已接通电源" : "正在使用电池")}，{(App.Full ? "使用完整效果" : "使用轻量效果")}。全屏游戏或视频时会自动隐藏并暂停。")); foreach (var (id, n, h) in new[] { ("auto", "自动平衡", "接通电源时用完整效果，使用电池时降为普通磨砂"), ("fx", "效果优先", "始终开启折射、色散和动态高光，更耗电"), ("lite", "轻量优先", "只保留磨砂和简短动画，占用最低") }) s.Children.Add(Choice(n, h, S.Perf == id, () => { S.Perf = id; Store.Touch(); Fill(); })); return s;
     }
     FrameworkElement Choice(string n, string h, bool on, Action a) { var dot = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), BorderBrush = on ? T.Accent : T.Ink2, BorderThickness = new Thickness(on ? 7 : 1.6) }; return new Btn(T, Set(dot, n, h), a) { HorizontalContentAlignment = HorizontalAlignment.Stretch, Radius = 12 }.Name(n + (on ? "，已选择" : "")); }
+    /// <summary>A slider that says in plain words what its current position means.</summary>
+    FrameworkElement Tuned(string name, string hint, int value, bool on, Action<int> set, Func<string> says)
+    {
+        var word = Kit.Text(says(), 13, T.Ink2); word.Width = 78; word.TextAlignment = TextAlignment.Right; word.Visibility = on ? Visibility.Visible : Visibility.Hidden; var bar = Bar(value, 220, name, v => { set(v); word.Text = says(); Store.Touch(false); App.DockResized(); }).M(12); bar.IsEnabled = on; return Set(null, name, hint, word, bar);
+    }
+    StackPanel DockPage()
+    {
+        bool stay = S.DockHide == "always"; var gap = Bar(S.DockGap, 220, "离屏幕边缘的距离", v => { S.DockGap = v; Store.Touch(false); App.DockResized(); }, Dock.MinGap, Dock.MaxGap); gap.IsEnabled = !stay; if (stay) gap.Value = 10;
+        return Page(
+            Set(null, "位置", "放在上方时，会排在顶栏下面", new Segment(T, [("top", "上", null), ("left", "左", null), ("bottom", "下", null), ("right", "右", null)], S.DockSide, v => { S.DockSide = v; Store.Touch(false); App.PlaceDock(); }, 29) { Width = 262 }),
+            Set(null, "显示方式", "避让：窗口盖到它时滑走，鼠标在屏幕边缘停一下再出现", new Segment(T, [("dodge", "避让", null), ("always", "常驻", null), ("auto", "自动隐藏", null)], S.DockHide, v => { S.DockHide = v; Store.Touch(false); App.DockResized(); Fill(); }, 29) { Width = 262 }),
+            Set(null, "离屏幕边缘的距离", stay ? "常驻时固定在默认位置，不能调整" : "只能在一定范围内调整，避免离边缘太远", gap),
+            Tuned("唤出灵敏度", stay ? "常驻时一直显示，不需要唤出" : "鼠标在屏幕边缘停多久才出现，太快容易误触", S.DockCall, !stay, v => S.DockCall = v, () => $"停 {Dock.CallMs / 1000:F2} 秒"),
+            Tuned("避让灵敏度", S.DockHide == "dodge" ? "窗口靠多近时让开" : "只在「避让」时生效", S.DockShy, S.DockHide == "dodge", v => S.DockShy = v, () => Dock.ShyBy is var d && d > .5 ? $"相距 {d:F0} 时" : d < -.5 ? $"盖住 {-d:F0} 时" : "碰到时"),
+            Set(null, "大小", "按住 Ctrl 在 Dock 上滚滚轮也能调，放不下时会自动缩小", Bar(S.DockSize, 220, "Dock 大小", v => { S.DockSize = v; Store.Touch(false); App.DockResized(); }, Dock.Min, Dock.Max)),
+            Set(null, "固定的应用", "沿用 Windows 任务栏原来固定的应用。你另外固定的会保留在后面", new Btn(T, Kit.Text("重新读取", 13, T.Ink), () => { bool ok = TaskbarPins.Import(); if (ok) { S.TaskbarRead = true; Store.Touch(false); App.DockChanged(); } App.Toast(ok ? "已按 Windows 任务栏更新 Dock" : "Windows 任务栏上没有找到固定的应用"); }) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("重新读取任务栏固定的应用")));
+    }
     StackPanel Sys()
     {
         var s = Page(Note("这些改动都能随时还原，不修改系统文件。程序退出或意外关闭时，任务栏和图标会自动恢复。"),
             Set(null, "隐藏 Windows 任务栏", "用顶栏和 Dock 代替，托盘图标在顶栏的箭头里", new Switch(T, S.HideTaskbar, "隐藏 Windows 任务栏", v => { S.HideTaskbar = v; Store.Touch(false); Shell.Apply(); })), Set(null, "隐藏桌面图标", "文件不会移动，可以从 Dock 的文件夹图标或搜索里打开", new Switch(T, S.HideIcons, "隐藏桌面图标", v => { S.HideIcons = v; Store.Touch(false); Shell.Apply(); })),
-            Set(null, "Dock 大小", "按住 Ctrl 在 Dock 上滚滚轮也能调，放不下时会自动缩小", Bar(S.DockSize, 220, "Dock 大小", v => { S.DockSize = v; Store.Touch(false); App.DockResized(); }, Dock.Min, Dock.Max)),
-            Set(null, "Dock 固定的应用", "沿用 Windows 任务栏原来固定的应用。你另外固定的会保留在后面", new Btn(T, Kit.Text("重新读取", 13, T.Ink), () => { bool ok = TaskbarPins.Import(); if (ok) { S.TaskbarRead = true; Store.Touch(false); App.DockChanged(); } App.Toast(ok ? "已按 Windows 任务栏更新 Dock" : "Windows 任务栏上没有找到固定的应用"); }) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("重新读取任务栏固定的应用")),
-            Set(null, "Dock 显示方式", "避让：窗口盖到它时滑走，鼠标移到屏幕底边再出现", new Segment(T, [("dodge", "避让", null), ("always", "常驻", null), ("auto", "自动隐藏", null)], S.DockHide, v => { S.DockHide = v; Store.Touch(false); }, 29) { Width = 262 }), Set(null, "搜索快捷键", S.Hotkey == "Off" ? "所有快捷键都已关闭，搜索在 Dock 最左边" : App.HotkeyOk ? "Ctrl+Alt+1、2、3 可以切换场景模式" : "已被其他软件占用，请换一个", new Segment(T, App.HotkeyChoices.Select(k => (k.key, k.key == "Off" ? "关闭" : k.key.Replace("Space", "空格"), (string?)null)), S.Hotkey, v => { S.Hotkey = v; Store.Touch(false); App.Hotkeys(); Fill(); }, 29) { Width = 392 }),
+            Set(null, "搜索快捷键", S.Hotkey == "Off" ? "所有快捷键都已关闭，搜索在 Dock 最左边" : App.HotkeyOk ? "Ctrl+Alt+1、2、3 可以切换场景模式" : "已被其他软件占用，请换一个", new Segment(T, App.HotkeyChoices.Select(k => (k.key, k.key == "Off" ? "关闭" : k.key.Replace("Space", "空格"), (string?)null)), S.Hotkey, v => { S.Hotkey = v; Store.Touch(false); App.Hotkeys(); Fill(); }, 29) { Width = 392 }),
             Set(null, "开机自动启动", null, new Switch(T, Autostart.On, "开机自动启动", v => { try { Autostart.Set(v); } catch (Exception e) { Log.Write("autostart", e); App.Toast("没能修改开机启动，可能被安全软件拦住了"); Fill(); } })));
         s.Children.Add(Set(null, "还原并退出", "恢复 Windows 原来的任务栏和桌面图标", new Btn(T, Kit.Text("还原并退出", 13, T.Ink), App.Exit) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("还原并退出"))); return s;
     }

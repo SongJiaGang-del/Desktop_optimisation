@@ -30,8 +30,8 @@ public sealed class DesktopLayer : SceneWindow
         if (arranging) return; arranging = true;
         try
         {
-            var s = Store.S; int d = s.Now.Detail; double size = 168 + (104 - 168) * d / 100.0, cx = Edge + 8, cy = 60; glyph.Update(DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)); Scene.ClockRect = new Rect(cx - size * .12, cy - size * .1, glyph.Ratio * size + size * .24, size * 1.2);
-            Canvas.SetLeft(date, cx + 3); Canvas.SetTop(date, cy + size * .97); date.Text = DateLine(d); double col = 322 + (356 - 322) * d / 100.0; double[] x = [Edge, Mon.Width - Edge - col], y = [cy + size * .97 + 46, Top0 + 20];
+            var s = Store.S; int d = s.Now.Detail; double size = 168 + (104 - 168) * d / 100.0, cx = Edge + 8 + Dock.Room("left"), cy = 60 + Dock.Room("top"); glyph.Update(DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)); Scene.ClockRect = new Rect(cx - size * .12, cy - size * .1, glyph.Ratio * size + size * .24, size * 1.2);
+            Canvas.SetLeft(date, cx + 3); Canvas.SetTop(date, cy + size * .97); date.Text = DateLine(d); double col = 322 + (356 - 322) * d / 100.0; double[] x = [Edge + Dock.Room("left"), Mon.Width - Edge - col - Dock.Room("right")], y = [cy + size * .97 + 46, Top0 + 20 + Dock.Room("top")];
             foreach (var w in widgets.OrderBy(w => s.Places[w.Id].Order))
             {
                 int lv = s.Level(w.Id), k = s.Places[w.Id].Right ? 1 : 0; bool show = s.Now.On.GetValueOrDefault(w.Id) && lv >= (s.Lock.ContainsKey(w.Id) ? 0 : w.From); w.Show(lv);
@@ -82,7 +82,7 @@ public sealed class DesktopLayer : SceneWindow
             bool l = s.Lock.ContainsKey(w.Id);
             MenuWindow.Show(T, [(l ? "unlock" : "lock", l ? "跟随信息度滑杆" : "锁定详细程度", () => { if (l) s.Lock.Remove(w.Id); else s.Lock[w.Id] = s.Now.Detail; Store.Touch(); }), ("hide", $"在{Modes.Now.name}模式中隐藏", () => { s.Now.On[w.Id] = false; Store.Touch(); App.Toast($"已隐藏{w.Name}，可在设置里重新打开"); }), ("gear", "设置", () => App.ShowSettings("widgets"))]); return;
         }
-        MenuWindow.Show(T, [("search", "搜索", App.ToggleSearch), .. Modes.All.Where(m => m.id != s.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => App.SetMode(m.id)))), ("files", "打开桌面文件夹", () => Apps.Open(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))), ("gear", "设置", () => App.ShowSettings()), ("exit", "还原并退出", App.Exit)]);
+        MenuWindow.Show(T, [("search", "搜索", () => App.ToggleSearch()), .. Modes.All.Where(m => m.id != s.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => App.SetMode(m.id)))), ("files", "查看桌面上的全部项目", () => App.ToggleSearch(true)), ("gear", "设置", () => App.ShowSettings()), ("exit", "还原并退出", App.Exit)]);
     }
 
     // ---- Staying at the bottom ----

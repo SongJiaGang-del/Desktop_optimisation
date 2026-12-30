@@ -42,6 +42,11 @@ public static unsafe class Native
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int hh, uint f);
     [DllImport("user32.dll")] public static extern nint GetWindowLongPtr(nint h, int i);
     [DllImport("user32.dll")] public static extern nint SetWindowLongPtr(nint h, int i, nint v);
+    [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(nint h, out uint key, out byte alpha, out uint f);
+    [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(nint h, uint key, byte alpha, uint f);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SetProp(nint h, string name, nint v);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint GetProp(nint h, string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint RemoveProp(nint h, string name);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint h, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string s);
@@ -55,7 +60,7 @@ public static unsafe class Native
     [StructLayout(LayoutKind.Sequential)] public struct MARGINS { public int L, R, T, B; }
     [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(nint h, ref MARGINS m);
 
-    public const int GWL_EXSTYLE = -20, GWLP_OWNER = -8;
+    public const int GWL_STYLE = -16, GWL_EXSTYLE = -20, GWLP_OWNER = -8;
     public const long WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x08000000;
     public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
 

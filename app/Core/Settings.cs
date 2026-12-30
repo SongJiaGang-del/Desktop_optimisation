@@ -37,6 +37,10 @@ public sealed class Settings
     public List<Pin>? Pins { get; set; }
     public bool TaskbarRead { get; set; }            // the Windows taskbar's pins have been taken over
     public int DockSize { get; set; } = 50;          // icon size, 36 to 76
+    public string DockSide { get; set; } = "bottom"; // top, left, bottom, right
+    public int DockGap { get; set; } = 10;           // distance from the screen edge, not used while the Dock always stays
+    public int DockCall { get; set; } = 50;          // how readily the screen edge brings a hidden Dock back, 0 to 100
+    public int DockShy { get; set; } = 50;           // how early it makes way for a window, 0 to 100
     public string DockHide { get; set; } = "dodge";  // dodge, always, auto
     public bool HideTaskbar { get; set; } = true;
     public bool HideIcons { get; set; } = true;
@@ -73,7 +77,9 @@ public static class Store
             var d = new Settings();
             foreach (var (k, v) in d.Modes) s.Modes.TryAdd(k, v);
             foreach (var (k, v) in d.Places) s.Places.TryAdd(k, v);
-            if (!s.Modes.ContainsKey(s.Mode)) s.Mode = "work";
+            if (!s.Modes.ContainsKey(s.Mode)) s.Mode = "work"; if (s.DockSide is not ("top" or "left" or "right")) s.DockSide = "bottom";
+            // The program folder may have been moved together with its data.
+            foreach (var p in s.Pins ?? []) if (Path.GetFileName(Path.GetDirectoryName(p.Target)) == "pins" && !File.Exists(p.Target)) p.Target = Path.Combine(Dir, "pins", Path.GetFileName(p.Target));
             S = s;
         }
         catch (Exception e) { Log.Write("settings", e); try { File.Copy(FilePath, FilePath + ".bad", true); } catch { } }

@@ -15,9 +15,11 @@ public sealed class AppEntry
 {
     public required string Name { get; init; }
     public required string Target { get; init; }      // shell path: a shortcut, an .exe, or shell:AppsFolder\id
-    public string? Exe { get; init; }
-    public string? Aumid { get; init; }
+    public string? Exe { get; set; }
+    public string? Aumid { get; set; }
+    public string? Link { get; init; }                // web-style address, such as steam://rungameid/431960
     public bool HasArgs { get; init; }                // the shortcut opens something specific, so it does not stand for the whole program
+    public string Kind { get; init; } = "应用";         // or 桌面, 文件夹, 文件
     public string Initials = "";
     TileArt? art; bool asked;
     public event Action? ArtReady;
@@ -36,9 +38,11 @@ public sealed class AppEntry
 public static class Apps
 {
     public static List<AppEntry> All { get; private set; } = [];
+    /// <summary>Everything the classic desktop would show: system icons, shortcuts, folders and files.</summary>
+    public static List<AppEntry> Desk { get; private set; } = [];
     public static event Action? Loaded;
     static readonly System.Collections.Concurrent.BlockingCollection<Action> queue = [];
-    static readonly Regex Junk = new(@"卸载|uninstall|帮助|\bhelp\b|手册|documentation|readme|release notes|官网|网站|website|更新日志|license", RegexOptions.IgnoreCase);
+    static readonly Regex Junk = new(@"^(卸载|uninstall\b)|帮助|\bhelp\b|手册|documentation|readme|release notes|官网|网站|website|更新日志|license", RegexOptions.IgnoreCase);
 
     public static void IconQueue(Action a) => queue.Add(a);
     static Thread Sta(ThreadStart a, string name) { var t = new Thread(a) { IsBackground = true, Name = name, Priority = ThreadPriority.BelowNormal }; t.SetApartmentState(ApartmentState.STA); t.Start(); return t; }
@@ -46,37 +50,69 @@ public static class Apps
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         Sta(() => { foreach (var a in queue.GetConsumingEnumerable()) try { a(); } catch (Exception e) { Log.Write("icon", e); } }, "icons");
-        Refresh();
+        Refresh(); Watch();
+    }
+    static readonly List<FileSystemWatcher> watch = []; static Timer? later; static readonly string[] DeskDirs = [Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)];
+    /// <summary>New software and new desktop items appear without a restart.</summary>
+    static void Watch()
+    {
+        later = new Timer(_ => Refresh());
+        foreach (var (d, deep) in DeskDirs.Select(d => (d, false)).Concat(new[] { Environment.SpecialFolder.StartMenu, Environment.SpecialFolder.CommonStartMenu }.Select(f => (Environment.GetFolderPath(f), true))))
+            try { var w = new FileSystemWatcher(d) { IncludeSubdirectories = deep, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName }; FileSystemEventHandler h = (_, _) => later.Change(1500, Timeout.Infinite); w.Created += h; w.Deleted += h; w.Renamed += (_, _) => later.Change(1500, Timeout.Infinite); w.EnableRaisingEvents = true; watch.Add(w); } catch (Exception e) { Log.Write("watch " + d, e); }
     }
     public static void Refresh() => Sta(() =>
     {
-        try { var l = Scan(); Application.Current?.Dispatcher.BeginInvoke(() => { All = l; Loaded?.Invoke(); }); } catch (Exception e) { Log.Write("app list", e); }
+        try
+        {
+            var (l, d) = Scan(); Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                // Keep the objects that did not change, together with the icons they already loaded.
+                var old = All.Concat(Desk).DistinctBy(a => a.Target).ToDictionary(a => a.Target); AppEntry Keep(AppEntry a) => old.TryGetValue(a.Target, out var o) && o.Name == a.Name && o.Exe == a.Exe ? o : a;
+                All = l.Select(Keep).ToList(); var now = All.DistinctBy(a => a.Target).ToDictionary(a => a.Target); Desk = d.Select(a => now.GetValueOrDefault(a.Target) ?? Keep(a)).ToList(); Loaded?.Invoke();
+            });
+        }
+        catch (Exception e) { Log.Write("app list", e); }
     }, "apps");
 
-    static List<AppEntry> Scan()
+    static (List<AppEntry> apps, List<AppEntry> desk) Scan()
     {
-        var list = new List<AppEntry>(); var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Add(AppEntry a) { if (Junk.IsMatch(a.Name) || !names.Add(a.Name)) return; a.Initials = Pinyin.Initials(a.Name); list.Add(a); }
+        var list = new List<AppEntry>(); var desk = new List<AppEntry>(); var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(AppEntry a)
+        {
+            if (Junk.IsMatch(a.Name)) return;
+            // The same app on the desktop and in the Start menu: one entry that knows what both know.
+            if (!names.Add(a.Name)) { if (list.FirstOrDefault(x => x.Name.Equals(a.Name, StringComparison.OrdinalIgnoreCase)) is { } x) { x.Aumid ??= a.Aumid; x.Exe ??= a.Exe; } return; }
+            a.Initials = Pinyin.Initials(a.Name); list.Add(a);
+        }
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!, ws = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
-        foreach (var dir in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory })
-            foreach (var f in Directory.EnumerateFiles(Environment.GetFolderPath(dir), "*.lnk"))
-                try
-                {
-                    dynamic lnk = ws.CreateShortcut(f); string target = lnk.TargetPath ?? "", args = lnk.Arguments ?? "";
-                    if (target != "" && !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
-                    var n = Regex.Replace(Path.GetFileNameWithoutExtension(f), @"(\.exe)?\s*-\s*快捷方式$|\.exe$", "").Trim();
-                    Add(new AppEntry { Name = n, Target = f, Exe = target == "" ? null : target, HasArgs = args != "" });
-                }
-                catch { }
+        desk.AddRange(SystemIcons(shell));
+        foreach (var f in DeskDirs.Where(Directory.Exists).SelectMany(d => Directory.EnumerateFileSystemEntries(d)).OrderBy(f => Path.GetFileName(f), StringComparer.CurrentCulture))
+            try
+            {
+                if ((File.GetAttributes(f) & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue; bool dir = Directory.Exists(f); var ext = dir ? "" : Path.GetExtension(f).ToLowerInvariant(); string target = "", args = "";
+                if (ext == ".lnk") { dynamic lnk = ws.CreateShortcut(f); target = lnk.TargetPath ?? ""; args = lnk.Arguments ?? ""; }
+                bool app = ext is ".url" or ".exe" or ".bat" or ".cmd" or ".appref-ms" || (ext == ".lnk" && (target == "" || target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))), link = ext == ".lnk";
+                var n = dir ? Path.GetFileName(f) : app || link ? Regex.Replace(Path.GetFileNameWithoutExtension(f), @"(\.exe)?\s*-\s*快捷方式$|\.exe$", "").Trim() : Path.GetFileName(f);
+                var a = new AppEntry { Name = n, Target = f, Exe = link && app && target != "" ? target : ext == ".exe" ? f : null, HasArgs = args != "", Kind = app ? "应用" : link ? "桌面" : dir ? "文件夹" : "文件", Link = ext == ".url" ? File.ReadLines(f).FirstOrDefault(x => x.StartsWith("URL=", StringComparison.OrdinalIgnoreCase))?[4..].Trim() : null }; a.Initials = Pinyin.Initials(n); desk.Add(a); if (app || link) Add(a);
+            }
+            catch { }
         foreach (dynamic i in shell.NameSpace("shell:AppsFolder").Items())
             try
             {
                 string id = i.Path, name = i.Name; string? exe = i.ExtendedProperty("System.Link.TargetParsingPath") as string;
-                if (id.StartsWith("http", StringComparison.OrdinalIgnoreCase) || (exe != null && Regex.IsMatch(exe, @"\.(chm|txt|url|html?|pdf|rtf|md)$|^https?:", RegexOptions.IgnoreCase))) continue;
-                Add(new AppEntry { Name = name, Target = @"shell:AppsFolder\" + id, Exe = exe, Aumid = id, HasArgs = i.ExtendedProperty("System.Link.Arguments") is string { Length: > 0 } });
+                if (id.StartsWith("http", StringComparison.OrdinalIgnoreCase) || (exe != null && Regex.IsMatch(exe, @"\.(chm|txt|html?|pdf|rtf|md)$|^https?:", RegexOptions.IgnoreCase))) continue;
+                Add(new AppEntry { Name = name, Target = @"shell:AppsFolder\" + id, Exe = exe, Aumid = id, Link = id.Contains("://") ? id : null, HasArgs = i.ExtendedProperty("System.Link.Arguments") is string { Length: > 0 } });
             }
             catch { }
-        return list;
+        var rank = new[] { "系统", "应用", "桌面", "文件夹", "文件" }; return (list, desk.OrderBy(a => Array.IndexOf(rank, a.Kind)).ToList());
+    }
+    /// <summary>This PC, Recycle Bin and the like, but only those the user has switched on for the desktop.</summary>
+    static IEnumerable<AppEntry> SystemIcons(dynamic shell)
+    {
+        using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"); var l = new List<AppEntry>();
+        foreach (var (id, on) in new[] { ("{20D04FE0-3AEA-1069-A2D8-08002B30309D}", false), ("{59031A47-3F72-44A7-89C5-5595FE6B30EE}", false), ("{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}", false), ("{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}", false), ("{645FF040-5081-101B-9F08-00AA002F954E}", true) })
+            try { var v = k?.GetValue(id) as int?; if (v is { } h ? h != 0 : !on) continue; string n = shell.NameSpace("shell:::" + id).Title; l.Add(new AppEntry { Name = n, Target = "shell:::" + id, Kind = "系统", Initials = Pinyin.Initials(n) }); } catch { }
+        return l;
     }
     static bool Same(string? a, string? b) => a != null && b != null && a.Equals(b, StringComparison.OrdinalIgnoreCase);
     public static bool Same(AppEntry a, AppEntry b) => a == b || Same(a.Target, b.Target) || Same(a.Aumid, b.Aumid) || (Same(a.Exe, b.Exe) && !IsHost(a.Exe) && !(a.HasArgs && b.HasArgs)) || Same(a.Name, b.Name);
@@ -98,8 +134,17 @@ public static class Apps
     public static AppEntry? PinFor(string? aumid, string? exe)
     {
         var l = (Store.S.Pins ?? []).Select(FromPin).ToList(); if (l.FirstOrDefault(a => Same(a.Aumid, aumid)) is { } id) return id; if (exe == null || IsHost(exe)) return null;
-        if (l.FirstOrDefault(a => Same(a.Exe, exe)) is { } same) return same; if (Find(aumid, exe) is { } other) return l.FirstOrDefault(a => Same(a.Name, other.Name));
+        if (l.FirstOrDefault(a => Same(a.Exe, exe)) is { } same) return same; if (Steam(exe) is { } g) return ByLink(l, g.link); if (Find(aumid, exe) is { } other) return l.FirstOrDefault(a => Same(a.Name, other.Name));
         var name = Describe(exe); return l.FirstOrDefault(a => Same(a.Name, name)) ?? l.FirstOrDefault(a => a.Exe != null && !IsHost(a.Exe) && Path.GetDirectoryName(a.Exe) is { } d && d.Trim('\\').Count(c => c == '\\') >= 1 && !d.EndsWith("Program Files", StringComparison.OrdinalIgnoreCase) && !d.EndsWith("Program Files (x86)", StringComparison.OrdinalIgnoreCase) && exe.StartsWith(d + "\\", StringComparison.OrdinalIgnoreCase));
+    }
+    static AppEntry? ByLink(IEnumerable<AppEntry> l, string link) => l.FirstOrDefault(a => a.Link != null && a.Link.TrimEnd('/').Equals(link, StringComparison.OrdinalIgnoreCase));
+    static readonly Dictionary<string, (string name, string link)?> steam = [];
+    /// <summary>Steam starts games by number; its manifests tell which number and name belong to a program's folder.</summary>
+    static (string name, string link)? Steam(string? exe)
+    {
+        int i = exe?.IndexOf(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase) ?? -1; if (i < 0) return null; var lib = exe![..(i + 10)]; var dir = exe[(i + 18)..].Split('\\')[0]; if (steam.TryGetValue(lib + dir, out var hit)) return hit; (string, string)? r = null;
+        try { foreach (var f in Directory.EnumerateFiles(lib, "appmanifest_*.acf")) { var t = File.ReadAllText(f); string? V(string k) => Regex.Match(t, $"\"{k}\"\\s+\"([^\"]*)\"") is { Success: true } m ? m.Groups[1].Value : null; if (V("installdir")?.Equals(dir, StringComparison.OrdinalIgnoreCase) == true && V("appid") is { } id) { r = (V("name") ?? dir, "steam://rungameid/" + id); break; } } } catch { }
+        return steam[lib + dir] = r;
     }
     static string? Describe(string exe) { try { return System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileDescription?.Trim(); } catch { return null; } }
     /// <summary>Target program of a shortcut, and whether it passes arguments.</summary>
@@ -111,6 +156,7 @@ public static class Apps
     public static AppEntry ForExe(string? aumid, string? exe, string fallback)
     {
         if (Find(aumid, exe) is { } a) return a; var n = fallback;
+        if (Steam(exe) is { } g) return ByLink(All, g.link) ?? new AppEntry { Name = g.name, Target = exe!, Exe = exe, Aumid = aumid, Link = g.link };
         try { if (exe != null) { var v = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe); n = !string.IsNullOrWhiteSpace(v.FileDescription) ? v.FileDescription.Trim() : Path.GetFileNameWithoutExtension(exe); } } catch { }
         return new AppEntry { Name = n, Target = exe ?? "", Exe = exe, Aumid = aumid };
     }
@@ -137,10 +183,17 @@ public static class Apps
         catch (Exception e) { Log.Write("open " + target, e); App.Toast("打不开，可能已被移动或删除"); }
     }
 
+    static bool Tiny(byte[] px, int w, int h)
+    {
+        int m = w / 32, l = w, t = h, r = -1, b = -1; for (int y = m; y < h - m; y++) for (int x = m; x < w - m; x++) if (px[(y * w + x) * 4 + 3] > 24) { l = Math.Min(l, x); r = Math.Max(r, x); t = Math.Min(t, y); b = Math.Max(b, y); }
+        return r >= l && Math.Max(r - l, b - t) < w * .42;
+    }
     /// <summary>Crops the icon to its visible part and decides whether it already fills a square.</summary>
     public static TileArt? LoadArt(string target)
     {
         var px = Native.ShellIcon(target, 256, out int w, out int h); if (px == null) return null;
+        // Programs with only small artwork come back as a tiny picture inside an empty frame; their real size looks better.
+        if (Tiny(px, w, h) && Native.ShellIcon(target, 48, out int w2, out int h2) is { } small) { px = small; w = w2; h = h2; }
         int l = w, t = h, r = -1, b = -1; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 24) { l = Math.Min(l, x); r = Math.Max(r, x); t = Math.Min(t, y); b = Math.Max(b, y); }
         if (r < l) return null; int cw = r - l + 1, ch = b - t + 1, solid = 0;
         for (int y = t; y <= b; y++) for (int x = l; x <= r; x++) if (px[(y * w + x) * 4 + 3] >= 200) solid++;

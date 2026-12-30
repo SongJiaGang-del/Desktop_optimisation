@@ -22,7 +22,7 @@ public sealed class TopBar : SceneWindow
         cpu = Num("", 34); down = Num("", 66); time = Num("", double.NaN); time.FontSize = 15.5; batt = Num("", double.NaN); battFill = new Border { CornerRadius = new CornerRadius(1.5), Background = t.Ink, HorizontalAlignment = HorizontalAlignment.Left }; wifi = Kit.Icon("wifi", 20, t.Ink);
         var body = new Border { BorderBrush = t.Ink, BorderThickness = new Thickness(1.4), CornerRadius = new CornerRadius(4), Padding = new Thickness(1.4), Width = 24, Height = 12, Child = battFill, VerticalAlignment = VerticalAlignment.Center };
         var row = Kit.Line(); right = Scene.Add(18, Cap(row, 9), .06); void At(int lv, FrameworkElement e) => row.Children.Add(lv > 0 ? right.At(lv, e) : e);
-        if (m.Primary) { At(66, Stat("CPU", cpu)); At(46, Stat("下行", down)); At(0, Small("up", "系统托盘", Shell.Peek)); }
+        if (m.Primary) { At(66, Stat("CPU", cpu)); At(46, Stat("下行", down)); At(0, Small("up", "后台应用和系统托盘", TrayMenu)); }
         var net = new Btn(t, Kit.Line(wifi), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }.Name("网络和快速设置", true); At(8, net);
         var bt = new Btn(t, Kit.Line(body, right.At(30, batt.M(6))), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }.Name("电池", true); if (SystemStats.Battery >= 0) At(0, bt);
         if (m.Primary) At(0, Small("gear", "设置", () => App.ShowSettings(null, true))); At(0, new Btn(t, time, () => Native.Chord(0x5B, 0x4E)) { Height = 26, Padding = new Thickness(6, 0, 6, 0) }.Name("日历和通知", true));
@@ -64,6 +64,8 @@ public sealed class TopBar : SceneWindow
         cpu.Text = $"{SystemStats.Cpu.Value:F0}%"; down.Text = SystemStats.Rate(SystemStats.Down); var n = DateTime.Now; bool grow = n.Minute != clock.Minute || clock == default; clock = n; time.Text = n.ToString("HH:mm"); var k = SystemStats.Online ? "wifi" : "wifioff"; wifi.Kind = k;
         if (SystemStats.Battery >= 0) { var s = $"{SystemStats.Battery}%"; grow |= batt.Text != s; batt.Text = s; battFill.Width = 18.4 * SystemStats.Battery / 100; } if (grow) Arrange();
     }
+    /// <summary>What used to sit in the notification area. The real one is one click further, for its own menus.</summary>
+    void TrayMenu() => MenuWindow.List(T, [.. TrayApps.Running().Take(18).Select(a => new MenuItem("", a.Name, () => TrayApps.Show(a), a)), new MenuItem("up", "显示系统托盘", Shell.Peek)], false, Under(right));
     void ListWindows()
     {
         var l = WinList.All.Take(14).ToList(); if (l.Count == 0) { App.Toast("没有打开的窗口"); return; } MenuWindow.Show(T, l.Select(w => ("window", w.Title, (Action)(() => WinList.Activate(w.H)))), false, Under(left));
@@ -72,5 +74,7 @@ public sealed class TopBar : SceneWindow
     protected override void OnSourceInitialized(EventArgs e) { base.OnSourceInitialized(e); bar = new AppBar(H, 0x8001); Claim(); }
     void Claim() => bar?.Set(new RECT(Mon.Bounds.L, Mon.Bounds.T, Mon.Bounds.R, Mon.Bounds.T + (int)(Reserve * Mon.Scale)));
     public void Verify() => bar?.Verify(Mon.Handle);
+    /// <summary>The top bar opens over the Dock, not under it.</summary>
+    public void Raise() => Native.SetWindowPos(H, -1, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
     protected override void OnClosed(EventArgs e) { bar?.Remove(); hover.Stop(); WinList.Changed -= Caption; SystemStats.Tick -= Tick; Apps.Loaded -= Caption; base.OnClosed(e); }
 }

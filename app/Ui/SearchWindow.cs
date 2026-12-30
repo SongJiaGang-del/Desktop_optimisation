@@ -11,15 +11,17 @@ namespace Droplet;
 public sealed class SearchWindow : SceneWindow
 {
     sealed record Hit(string Text, string Kind, Action Go, AppEntry? App = null, string Glyph = "doc", string? Hint = null);
-    const double Wd = 640; readonly Panel p; readonly TextBox box; readonly ContentControl list = new() { Focusable = false }; List<Hit> hits = []; List<Hit> files = []; readonly List<Btn> rows = []; int sel; bool grid; readonly DispatcherTimer wait = new() { Interval = TimeSpan.FromMilliseconds(70) }; int turn, retry;
+    const double Wd = 640; readonly Panel p; readonly TextBox box; readonly ContentControl list = new() { Focusable = false }; readonly ScrollViewer scroll; List<Hit> hits = []; List<Hit> files = []; readonly List<Btn> rows = []; int sel; bool grid; readonly DispatcherTimer wait = new() { Interval = TimeSpan.FromMilliseconds(70) }; int turn, retry;
 
     public SearchWindow(Monitor m, Theme t) : base(m, t, Region(m, (m.Width - Wd) / 2 - 40, m.Height * .15, Wd + 80, 620), true, true)
     {
         var f = Input.Make(t, "搜索应用和文件，或输入算式、模式名", 21, out box); var esc = new Border { CornerRadius = new CornerRadius(7), Background = t.Fill, Padding = new Thickness(8, 3, 8, 3), Child = Kit.Text("Esc", 12, t.Ink2), VerticalAlignment = VerticalAlignment.Center };
-        p = Scene.Add(30, Kit.Stack(Kit.Row("a*a", Kit.Icon("search", 25, t.Ink), f.M(13, 0, 13), esc).M(8, 2, 8, 14), list).M(18, 18, 18, 18), .30); ((FrameworkElement)p.Body!).Width = Wd - 36; p.Origin = new Point(Wd / 2 + 40, 0);
+        scroll = new ScrollViewer { Content = list, MaxHeight = 474, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false };
+        p = Scene.Add(30, Kit.Stack(Kit.Row("a*a", Kit.Icon("search", 25, t.Ink), f.M(13, 0, 13), esc).M(8, 2, 8, 14), scroll).M(18, 18, 18, 18), .30); ((FrameworkElement)p.Body!).Width = Wd - 36; p.Origin = new Point(Wd / 2 + 40, 0);
         box.TextChanged += (_, _) => { files = []; sel = 0; Fill(); wait.Stop(); wait.Start(); }; wait.Tick += (_, _) => { wait.Stop(); FindFiles(); }; PreviewKeyDown += Keys; Deactivated += (_, _) => { if (!Dev.On) Dismiss(); }; Apps.Loaded += Fill;
     }
-    public void Open() { box.Text = ""; files = []; sel = 0; Fill(); if (!IsVisible) Show(); Scene.Paused = false; Activate(); Native.SetForegroundWindow(H); box.Focus(); Fill(); }
+    public bool Desk { get; private set; }
+    public void Open(bool desk) { Desk = desk; scroll.ScrollToTop(); box.Text = ""; files = []; sel = 0; Fill(); if (!IsVisible) Show(); Scene.Paused = false; Activate(); Native.SetForegroundWindow(H); box.Focus(); Fill(); }
     internal void Type(string q) => box.Text = q;
     /// <summary>Never stay on top of an app that has taken over.</summary>
     public void Check() { if (IsVisible && !IsActive && !Dev.On) Dismiss(); }
@@ -28,7 +30,7 @@ public sealed class SearchWindow : SceneWindow
     void FindFiles()
     {
         var q = box.Text.Trim(); if (q.Length < 2) return; int my = ++turn; if (!Everything.Available) { if (Everything.Wake() && retry++ < 12) { wait.Interval = TimeSpan.FromMilliseconds(350); wait.Start(); } return; } retry = 0; wait.Interval = TimeSpan.FromMilliseconds(70);
-        Everything.Query(App.Hub, q + " !\"$Recycle.Bin\" !\\Windows\\ !\\node_modules\\", 40, r => { if (my != turn || !IsVisible) return; files = r.OrderBy(x => Rank(x.path, q)).Take(5).Select(x => new Hit(Path.GetFileName(x.path.TrimEnd('\\')) is { Length: > 0 } n ? n : x.path, x.folder ? "文件夹" : "文件", () => Apps.Open(x.path), null, x.folder ? "files" : "doc", Path.GetDirectoryName(x.path))).ToList(); Fill(); });
+        Everything.Query(App.Hub, q + " !\"$Recycle.Bin\" !\\Windows\\ !\\node_modules\\", 40, r => { if (my != turn || !IsVisible) return; files = r.Where(x => !Apps.Desk.Any(d => d.Target.Equals(x.path, StringComparison.OrdinalIgnoreCase))).OrderBy(x => Rank(x.path, q)).Take(5).Select(x => new Hit(Path.GetFileName(x.path.TrimEnd('\\')) is { Length: > 0 } n ? n : x.path, x.folder ? "文件夹" : "文件", () => Apps.Open(x.path), null, x.folder ? "files" : "doc", Path.GetDirectoryName(x.path))).ToList(); Fill(); });
     }
     static int Rank(string p, string q) { var n = Path.GetFileNameWithoutExtension(p); return (n.Equals(q, StringComparison.OrdinalIgnoreCase) ? 0 : n.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 40 : 90) + Math.Min(p.Count(c => c == '\\') * 3, 40) + (p.Contains("AppData", StringComparison.OrdinalIgnoreCase) ? 60 : 0); }
     static int Score(AppEntry a, string s) => a.Name.StartsWith(s, StringComparison.OrdinalIgnoreCase) ? 4 : a.Initials.StartsWith(s) ? 3 : a.Name.Contains(s, StringComparison.OrdinalIgnoreCase) ? 2 : a.Exe != null && Path.GetFileNameWithoutExtension(a.Exe).StartsWith(s, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
@@ -36,15 +38,21 @@ public sealed class SearchWindow : SceneWindow
     {
         var o = new List<Hit>(); var s = q.ToLowerInvariant(); if (Calc.Try(q, out var v)) { var r = v.ToString("0.##########"); o.Add(new Hit($"{q} = {r}", "复制结果", () => { try { Clipboard.SetText(r); App.Toast("结果已复制"); } catch { } }, null, "calc")); }
         if (int.TryParse(s.Replace("信息度", "").Trim().TrimEnd('%'), out var d) && d is >= 0 and <= 100) o.Add(new Hit($"把信息度调到 {d}", "操作", () => App.SetDetail(d), null, "gear")); foreach (var m in Modes.All) if (m.name.Contains(s) || "模式".Contains(s) || Pinyin.Initials(m.name + "模式").StartsWith(s) && s.Length > 1) o.Add(new Hit($"切换到{m.name}模式", "操作", () => App.SetMode(m.id), null, m.icon));
-        if ("设置".Contains(s) || s == "sz") o.Add(new Hit("打开设置", "操作", () => App.ShowSettings(), null, "gear")); o.AddRange(Apps.All.Select(a => (k: Score(a, s), a)).Where(x => x.k > 0).OrderByDescending(x => x.k).ThenBy(x => x.a.Name.Length).Take(6).Select(x => new Hit(x.a.Name, "应用", () => Apps.Open(x.a.Target), x.a))); o.AddRange(files); return o.Take(9).ToList();
+        if ("设置".Contains(s) || s == "sz") o.Add(new Hit("打开设置", "操作", () => App.ShowSettings(), null, "gear")); o.AddRange(Apps.All.Concat(Apps.Desk.Where(a => a.Kind is not ("应用" or "桌面"))).Select(a => (k: Score(a, s) * 2 - (a.Kind == "应用" ? 0 : 1), a)).Where(x => x.k > 0).OrderByDescending(x => x.k).ThenBy(x => x.a.Name.Length).Take(6).Select(x => new Hit(x.a.Name, x.a.Kind, () => Apps.Open(x.a.Target), x.a))); o.AddRange(files); return o.Take(9).ToList();
     }
     void Fill()
     {
         var q = box.Text.Trim(); rows.Clear(); grid = q == "";
         if (grid)
         {
-            var pins = (Store.S.Pins ?? []).Select(Apps.FromPin).ToList(); var fav = pins.Concat(Apps.All.Where(a => a.Target.EndsWith(".lnk") && !pins.Any(p => Apps.Same(p, a)))).Take(18).ToList(); hits = fav.Select(a => new Hit(a.Name, "应用", () => Apps.Open(a.Target), a)).ToList(); var g = new UniformGrid { Columns = 6 };
-            foreach (var h in hits) { var n = Kit.Text(h.Text, 12.5, T.Ink).M(0, 8); n.TextAlignment = TextAlignment.Center; n.MaxWidth = 92; g.Children.Add(Row(h, Kit.Stack(new Tile(50, h.App!) { HorizontalAlignment = HorizontalAlignment.Center }, n), 17, new Thickness(2, 12, 2, 10))); } list.Content = g;
+            var st = new StackPanel(); hits = []; var pins = (Store.S.Pins ?? []).Select(Apps.FromPin).ToList(); var rest = Apps.Desk.Where(a => Desk || !pins.Any(p => a.Kind == "应用" && Apps.Same(p, a))).ToList();
+            void Section(string title, List<AppEntry> l, FrameworkElement? side = null)
+            {
+                if (l.Count == 0) return; var head = Kit.Row("*a", Kit.Text(title, 13, T.Ink2), side ?? new Border()).M(10, hits.Count > 0 ? 14 : 0, 10, 4); st.Children.Add(head); var g = new UniformGrid { Columns = 6 }; st.Children.Add(g);
+                foreach (var a in l) { var h = new Hit(a.Name, a.Kind, () => Apps.Open(a.Target), a); hits.Add(h); var n = Kit.Text(a.Name, 12.5, T.Ink).M(0, 8); n.TextAlignment = TextAlignment.Center; n.MaxWidth = 92; g.Children.Add(Row(h, Kit.Stack(new Tile(50, a) { HorizontalAlignment = HorizontalAlignment.Center }, n), 17, new Thickness(2, 12, 2, 10))); }
+            }
+            var open = new Btn(T, Kit.Text("在文件夹中打开", 13, T.Ink), () => { Dismiss(); Apps.Open(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)); }) { Height = 26, Padding = new Thickness(10, 0, 10, 0), Radius = 9, Focusable = false }.Name("在文件夹中打开");
+            if (!Desk) Section("固定的应用", pins); Section($"桌面，共 {rest.Count} 项", rest, open); list.Content = st;
         }
         else
         {
@@ -57,12 +65,12 @@ public sealed class SearchWindow : SceneWindow
     {
         var b = new Btn(T, c, () => Go(h)) { Radius = r, Padding = pad, Focusable = false }.Name(h.Text); b.ToolTip = h.Text.Length > 12 ? h.Text : null; if (h.App is { } a) b.MouseRightButtonUp += (_, _) => { Dock.Pin(a); App.Toast($"已把 {a.Name} 固定到 Dock"); }; rows.Add(b); return b;
     }
-    void Mark() { for (int i = 0; i < rows.Count; i++) rows[i].Selected = i == sel; }
+    void Mark(bool show = false) { for (int i = 0; i < rows.Count; i++) rows[i].Selected = i == sel; if (show && sel < rows.Count) rows[sel].BringIntoView(); }
     void Go(Hit h) { Dismiss(); h.Go(); }
     void Keys(object o, KeyEventArgs e)
     {
         int mv = e.Key switch { Key.Down => grid ? 6 : 1, Key.Up => grid ? -6 : -1, Key.Right when grid => 1, Key.Left when grid => -1, Key.Tab => (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1, _ => 0 };
-        if (mv != 0) { sel = Math.Clamp(sel + mv, 0, Math.Max(hits.Count - 1, 0)); Mark(); e.Handled = true; } else if (e.Key == Key.Enter && hits.Count > 0) { e.Handled = true; Go(hits[sel]); } else if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); }
+        if (mv != 0) { sel = Math.Clamp(sel + mv, 0, Math.Max(hits.Count - 1, 0)); Mark(true); e.Handled = true; } else if (e.Key == Key.Enter && hits.Count > 0) { e.Handled = true; Go(hits[sel]); } else if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); }
     }
     protected override void OnClosed(EventArgs e) { Apps.Loaded -= Fill; base.OnClosed(e); }
 }
