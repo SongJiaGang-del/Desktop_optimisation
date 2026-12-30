@@ -19,10 +19,10 @@ public sealed class SettingsWindow : SceneWindow
         p.Host!.MouseLeftButtonDown += (_, e) => { if (e.GetPosition(p.Host).Y < 66 && e.OriginalSource is not TextBlock) try { DragMove(); } catch (InvalidOperationException) { } }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); }; Store.Changed += Sync; SystemStats.Tick += Power;
     }
     bool ac = true; void Power() { if (IsVisible && ac != SystemStats.OnAc && tab == "perf") Fill(); }
-    string mode = ""; void Sync() { if (IsVisible && (mode != S.Mode || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
+    string mode = "", style = ""; void Sync() { if (IsVisible && (mode != S.Mode || tab == "look" && style != S.TimeStyle || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
     public void Open(string? t = null) { if (t != null) { tab = t; tabs.Set(t); } Fill(); if (!IsVisible) Show(); Scene.Paused = false; Scene.Wake(); Activate(); Native.SetForegroundWindow(H); }
     public void Dismiss() { if (!IsVisible) return; p.On = false; p.W = p.H = 0; Hide(); Scene.Paused = true; }
-    void Fill() { mode = S.Mode; ac = SystemStats.OnAc; body.Content = tab switch { "sources" => Sources(), "look" => Look(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
+    void Fill() { mode = S.Mode; style = S.TimeStyle; ac = SystemStats.OnAc; body.Content = tab switch { "sources" => Sources(), "look" => Look(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
     void Fit() { var z = p.Natural(); p.Target(40, 22, Wd, z.Height); Scene.Retint(); Scene.Wake(); }
 
     // ---- Rows ----
@@ -64,7 +64,7 @@ public sealed class SettingsWindow : SceneWindow
     }
     StackPanel Look() => Page(
         Set(null, "通透度", "越高越能看清壁纸，文字不清楚时会自动加深", Bar(S.Clarity, 250, "通透度", v => { S.Clarity = v; Store.Touch(); })), Set(null, "边缘折射", "玻璃边缘弯曲背景的强度，轻量效果下不生效", Bar(S.Refract, 250, "边缘折射", v => { S.Refract = v; Store.Touch(); })),
-        Set(null, "明暗", "自动时，每块屏幕按自己的壁纸判断", new Segment(T, [("auto", "自动", null), ("light", "浅色", null), ("dark", "深色", null)], S.Tone, v => { S.Tone = v; Store.Touch(); }, 29) { Width = 250 }), Set(null, "强调色", "从当前壁纸里取色，换壁纸时跟着变", new Ellipse { Width = 28, Height = 28, Fill = T.Accent }));
+        Set(null, "明暗", "自动时，每块屏幕按自己的壁纸判断", new Segment(T, [("auto", "自动", null), ("light", "浅色", null), ("dark", "深色", null)], S.Tone, v => { S.Tone = v; Store.Touch(); }, 29) { Width = 250 }), Set(null, "顶栏时间", $"现在显示为 {TopBar.TimeSample(TopBar.TimeStyle)}，在时间上点右键也能切换", new Segment(T, TopBar.TimeStyles.Select(x => (x.id, x.name, (string?)null)), TopBar.TimeStyle, v => { S.TimeStyle = v; Store.Touch(); Fill(); }, 29) { Width = 320 }), Set(null, "强调色", "从当前壁纸里取色，换壁纸时跟着变", new Ellipse { Width = 28, Height = 28, Fill = T.Accent }));
     StackPanel Perf()
     {
         var s = Page(Note($"当前{(SystemStats.OnAc ? "已接通电源" : "正在使用电池")}，{(App.Full ? "使用完整效果" : "使用轻量效果")}。全屏游戏或视频时会自动隐藏并暂停。")); foreach (var (id, n, h) in new[] { ("auto", "自动平衡", "接通电源时用完整效果，使用电池时降为普通磨砂"), ("fx", "效果优先", "始终开启折射、色散和动态高光，更耗电"), ("lite", "轻量优先", "只保留磨砂和简短动画，占用最低") }) s.Children.Add(Choice(n, h, S.Perf == id, () => { S.Perf = id; Store.Touch(); Fill(); })); return s;

@@ -29,6 +29,7 @@ public sealed class Settings
     public int Clarity { get; set; } = 56;
     public int Refract { get; set; } = 70;
     public string Tone { get; set; } = "auto";       // auto, light, dark
+    public string TimeStyle { get; set; } = "full";  // in the top bar: time, day, full (with the year), week (with year and weekday)
     public string Perf { get; set; } = "auto";       // auto, fx, lite
     public City? City { get; set; }
     public bool LocalTodos { get; set; } = true;

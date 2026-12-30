@@ -19,7 +19,7 @@ public class SceneWindow : Window
     protected SceneWindow(Monitor mon, Theme t, RECT place, bool layered = true, bool focus = false)
     {
         Mon = mon; T = t; Place = place; this.layered = layered; this.focus = focus; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = focus; Background = Brushes.Transparent; AllowsTransparency = layered; Topmost = layered; Title = "水滴桌面"; FontFamily = Kit.Sans; UseLayoutRounding = false; TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
-        WindowStartupLocation = WindowStartupLocation.Manual; Left = place.L / mon.Scale; Top = place.T / mon.Scale; Width = place.W / mon.Scale; Height = place.H / mon.Scale; Content = Scene = new GlassScene(t, mon, place);
+        WindowStartupLocation = WindowStartupLocation.Manual; Left = place.L / mon.Scale; Top = place.T / mon.Scale; Width = place.W / mon.Scale; Height = place.H / mon.Scale; Content = Scene = new GlassScene(t, mon, place); PreviewMouseDown += (_, _) => MenuWindow.Press(); PreviewMouseUp += (_, _) => Dispatcher.BeginInvoke(MenuWindow.Release);
     }
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -51,11 +51,18 @@ public sealed record MenuItem(string Icon, string Text, Action Act, AppEntry? Ap
 /// <summary>Right-click and list menus.</summary>
 public sealed class MenuWindow : Window
 {
-    static MenuWindow? open; bool closing;
-    public static void Show(Theme t, IEnumerable<(string icon, string text, Action act)> items, bool above = false, RECT? anchor = null, string? dock = null) => List(t, items.Select(i => new MenuItem(i.icon, i.text, i.act)), above, anchor, dock);
-    public static void List(Theme t, IEnumerable<MenuItem> items, bool above = false, RECT? anchor = null, string? dock = null)
+    static MenuWindow? open; bool closing; string? key; static string? pressed; static MenuWindow? under;
+    /// <summary>
+    /// The top bar and the Dock never take the focus, so an open menu does not notice clicks on them and has to be told. The click
+    /// itself comes first: on the same spot it only closes the menu, on another button it opens the next one. Anywhere else, the menu closes afterwards.
+    /// </summary>
+    internal static void Press() { under = open; pressed = open?.key; }
+    internal static void Release() { if (under != null && under == open) open.Shut(); under = null; pressed = null; }
+    public static void Show(Theme t, IEnumerable<(string icon, string text, Action act)> items, bool above = false, RECT? anchor = null, string? dock = null, string? key = null) => List(t, items.Select(i => new MenuItem(i.icon, i.text, i.act)), above, anchor, dock, key);
+    /// <param name="key">Which button or icon this menu belongs to. Asking for it again while it is open closes it.</param>
+    public static void List(Theme t, IEnumerable<MenuItem> items, bool above = false, RECT? anchor = null, string? dock = null, string? key = null)
     {
-        open?.Shut(); Native.GetCursorPos(out var p); open = new MenuWindow(t, items.ToList()); var mon = App.Mons.FirstOrDefault(m => p.X >= m.Bounds.L && p.X < m.Bounds.R && p.Y >= m.Bounds.T && p.Y < m.Bounds.B) ?? App.Mons[0]; var w = open;
+        bool same = key != null && (key == pressed || key == open?.key); pressed = null; open?.Shut(); if (same) return; Native.GetCursorPos(out var p); open = new MenuWindow(t, items.ToList()) { key = key }; var mon = App.Mons.FirstOrDefault(m => p.X >= m.Bounds.L && p.X < m.Bounds.R && p.Y >= m.Bounds.T && p.Y < m.Bounds.B) ?? App.Mons[0]; var w = open;
         w.Left = p.X / mon.Scale; w.Top = p.Y / mon.Scale; w.SourceInitialized += (_, _) => { var h = new WindowInteropHelper(w).Handle; Native.SetWindowLongPtr(h, Native.GWL_EXSTYLE, (nint)(Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE) | Native.WS_EX_TOOLWINDOW)); };
         w.Show(); w.UpdateLayout(); var hw = new WindowInteropHelper(w).Handle; Native.GetWindowRect(hw, out var r); int x = p.X, y = above ? p.Y - r.H : p.Y; if (anchor is { } a) { x = above ? (a.L + a.R) / 2 - r.W / 2 : a.L - 14; y = above ? a.T - r.H : a.B - 8;
             // From a Dock icon: open away from the side it sits on, centred on the icon.
