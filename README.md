@@ -2,7 +2,7 @@
 
 Windows 11 桌面美化程序。用顶栏、Dock 和桌面组件替换任务栏和桌面图标，外观是会折射背景的通透玻璃。不修改系统文件，可以一键还原。
 
-当前版本 0.10.0，还没有安装包和代码签名。
+当前版本 0.10.0，[下载安装包](https://github.com/SongJiaGang-del/Desktop_optimisation/releases/latest)。
 
 ## 功能
 
@@ -18,21 +18,38 @@ Windows 11 桌面美化程序。用顶栏、Dock 和桌面组件替换任务栏�
 - **通透玻璃**：实时折射壁纸画面，支持 Wallpaper Engine 动态壁纸。顶栏、Dock、搜索和菜单透出下面真实的窗口。有通透、厚重、磨砂三种质感，明暗随背景自动调整。
 - **不打扰**：全屏游戏或视频时自动隐藏并暂停，用电池时自动降低效果。
 
-## 运行要求
+## 安装
 
-- Windows 11，或较新的 Windows 10（内部版本 19041 以上），64 位
-- [.NET 9 桌面运行时](https://dotnet.microsoft.com/download/dotnet/9.0)；自己编译需要 .NET 9 SDK
+需要 64 位的 Windows 11，或较新的 Windows 10（内部版本 19041 以上）。
 
-## 编译和运行
+1. 在 [Releases](https://github.com/SongJiaGang-del/Desktop_optimisation/releases/latest) 下载 `Droplet-Setup-版本号.exe`，双击运行。
+2. 选好位置，点「安装」。只为当前用户安装，不需要管理员权限，也不用另外安装 .NET。
+3. 第一次启动会打开设置，可以决定要不要隐藏任务栏和桌面图标。
 
-仓库里不含编译好的程序，需要自己打包：
+安装包还没有代码签名，Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
+
+- **升级**：直接运行新版本的安装包，会先退出正在运行的水滴，设置和待办都会保留。
+- **从解压即用的版本换过来**：先退出它，再把它的 `data` 文件夹复制到安装位置，设置和待办就会跟过来。默认位置是 `%LOCALAPPDATA%\Programs\Droplet`。
+- **卸载**：Windows 设置 → 应用 → 已安装的应用 → 水滴桌面。会先恢复任务栏和桌面图标，默认保留设置和待办，也可以勾选一起删除。
+
+## 自己编译
+
+需要 [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)。编译出单个程序，双击 `dist/Droplet.exe` 运行：
 
 ```powershell
 cd app
 dotnet publish -c Release -o ../dist
 ```
 
-完成后双击 `dist/Droplet.exe`。第一次启动会打开设置，可以决定要不要隐藏任务栏和桌面图标。
+这样编译的程序不带 .NET，换到别的电脑上要先装 .NET 9 桌面运行时。
+
+打包安装包，成品是 `dist/Droplet-Setup-版本号.exe`，版本号取自 `app/Droplet.csproj`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer/build.ps1
+```
+
+## 启动参数
 
 | 启动参数 | 作用 |
 | --- | --- |
@@ -44,12 +61,12 @@ dotnet publish -c Release -o ../dist
 
 ## 恢复原来的桌面
 
-点左上角的水滴图标，选「还原并退出」，或双击 `dist/还原桌面.cmd`。程序意外关闭时也会自动恢复。
+点左上角的水滴图标，选「还原并退出」，或双击程序文件夹里的 `还原桌面.cmd`。程序意外关闭时也会自动恢复。
 
 ## 数据和隐私
 
 - 顶栏、Dock、搜索和菜单为了透出下面的窗口，会在本机读取屏幕画面，只用来画玻璃，不保存也不发送。可以在「设置 → 外观」改成只显示壁纸。
-- 设置和待办保存在程序旁边的 `data` 文件夹，删掉它就恢复初始设置。
+- 设置和待办保存在程序旁边的 `data` 文件夹，删掉它就恢复初始设置。升级和卸载默认都不会动它。
 - 天气数据来自 [Open-Meteo](https://open-meteo.com/)。城市手动选择，不自动定位。
 - Obsidian 待办默认关闭，打开后才会读取笔记。在桌面勾选待办时，会修改笔记里对应的那一行。
 
@@ -61,6 +78,7 @@ dotnet publish -c Release -o ../dist
 | `app/Render` | Direct3D 11 玻璃渲染、三种质感、壁纸和屏幕捕获 |
 | `app/Services` | 应用列表、搜索、媒体、天气、待办、任务栏处理 |
 | `app/Ui` | 顶栏、Dock、桌面组件、搜索和设置窗口 |
+| `installer` | 安装和卸载程序，以及打包脚本 |
 | `design` | 早期的网页设计稿源码 |
 | `需求.md` | 需求决定、已验证的内容和未完成的部分 |
 
