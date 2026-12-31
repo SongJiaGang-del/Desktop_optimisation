@@ -18,6 +18,33 @@ public static unsafe class Native
 {
     public delegate bool EnumProc(nint h, nint l);
 
+    // Processes
+    [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int what, nint to, int size, out int need);
+    [StructLayout(LayoutKind.Sequential)] struct PROCESSINFO { public uint Next, Threads; public long Private; public uint Faults, Most; public long Cycles, Created, User, Kernel; public ushort NameBytes, NameRoom; public char* Name; public int Priority; public nint Pid; }
+    static int listing = 1 << 20;
+    /// <summary>
+    /// All processes with the memory that belongs to them alone, in bytes: the figure of the Task Manager. The whole working set would count
+    /// what several processes share once for each of them. One call for all, which also covers programs that run as administrator.
+    /// </summary>
+    public static List<(string name, uint pid, long mem)> Processes()
+    {
+        var l = new List<(string, uint, long)>();
+        for (int i = 0; i < 5; i++)
+        {
+            var b = Marshal.AllocHGlobal(listing);
+            try
+            {
+                int r = NtQuerySystemInformation(5, b, listing, out int need); if (r == unchecked((int)0xC0000004)) { listing = need + 0x20000; continue; } if (r != 0) break;   // too small: processes come and go, so leave some room
+                for (var p = (PROCESSINFO*)b; ; p = (PROCESSINFO*)((byte*)p + p->Next))
+                {
+                    var n = p->Name == null ? "Idle" : new string(p->Name, 0, p->NameBytes / 2); l.Add((n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n[..^4] : n, (uint)p->Pid, p->Private)); if (p->Next == 0) return l;
+                }
+            }
+            finally { Marshal.FreeHGlobal(b); }
+        }
+        return l;
+    }
+
     // Windows
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, nint l);
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(nint p, EnumProc cb, nint l);
