@@ -9,6 +9,7 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace Droplet;
 
@@ -59,6 +60,36 @@ public static class Kit
         s.UpdateLayout(); if (!e.IsDescendantOf(s)) return; double y = e.TranslatePoint(new Point(), s).Y + s.VerticalOffset; if (y < s.VerticalOffset) Move(s, y - 8, 140); else if (y + e.ActualHeight > s.VerticalOffset + s.ViewportHeight) Move(s, y + e.ActualHeight - s.ViewportHeight + 8, 140);
     }
     public static void Fade(UIElement e, double to, int ms = 160) => e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)));
+
+    // ---- Calling for attention ----
+    sealed record Caller(TranslateTransform Move, UIElement Plate, Vector Jump);
+    static readonly Dictionary<object, Caller> callers = []; static readonly DispatcherTimer beat = Beat(); static DateTime fresh;
+    static DispatcherTimer Beat() { var t = new DispatcherTimer(); t.Tick += (_, _) => Hop(); return t; }
+    /// <summary>
+    /// Lets an icon hop, with a colour flashing up behind it, until it is told to stop. All of them hop together, quickly at first and calmer
+    /// after ten seconds. In between nothing is drawn: an animation that simply goes on for ever would cost several times as much.
+    /// </summary>
+    /// <param name="jump">How far, and in which direction.</param>
+    public static void Call(object key, TranslateTransform move, UIElement plate, Vector jump)
+    {
+        if (!callers.TryAdd(key, new Caller(move, plate, jump))) return; fresh = DateTime.Now; if (!beat.IsEnabled || beat.Interval.TotalMilliseconds > 1500) Hop();
+    }
+    public static void Calm(object key)
+    {
+        if (!callers.Remove(key, out var c)) return; if (callers.Count == 0) beat.Stop(); Fade(c.Plate, 0); foreach (var p in new[] { TranslateTransform.XProperty, TranslateTransform.YProperty }) c.Move.BeginAnimation(p, new DoubleAnimation(0, TimeSpan.FromMilliseconds(120)));
+    }
+    static void Hop()
+    {
+        beat.Stop(); beat.Interval = TimeSpan.FromMilliseconds((DateTime.Now - fresh).TotalSeconds < 10 ? 1300 : 3600); beat.Start();
+        DoubleAnimationUsingKeyFrames Frames(int fps, params (int t, double v, EasingMode m)[] l) { var k = new DoubleAnimationUsingKeyFrames(); Timeline.SetDesiredFrameRate(k, fps); foreach (var (t, v, m) in l) k.KeyFrames.Add(new EasingDoubleKeyFrame(v, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(t)), new QuadraticEase { EasingMode = m })); return k; }
+        const EasingMode Up = EasingMode.EaseOut, Down = EasingMode.EaseIn;
+        foreach (var c in callers.Values)
+        {
+            // Up, down, and once more a little. Something of the colour stays until the next time, so that one look is enough to see who calls.
+            foreach (var (p, d) in new[] { (TranslateTransform.XProperty, c.Jump.X), (TranslateTransform.YProperty, c.Jump.Y) }) if (d != 0) c.Move.BeginAnimation(p, Frames(60, (170, d, Up), (340, 0, Down), (430, d * .35, Up), (520, 0, Down)));
+            c.Plate.BeginAnimation(UIElement.OpacityProperty, Frames(30, (120, .95, Up), (300, .95, Up), (620, .3, Down)));
+        }
+    }
 
     // ---- Icons, drawn on a 24 x 24 grid ----
     static string C(double x, double y, double r) => FormattableString.Invariant($"M{x - r},{y} A{r},{r} 0 1 1 {x + r},{y} A{r},{r} 0 1 1 {x - r},{y} ");
