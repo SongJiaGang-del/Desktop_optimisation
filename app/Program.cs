@@ -13,11 +13,13 @@ public static class Program
     /// --restore       close it and bring the Windows taskbar and icons back
     /// --safe          run without touching taskbar, icons or work area
     /// --guard PID     internal: wait for the main process and clean up after a crash
+    /// --icons         internal: read icons for the main process
     /// </summary>
     [STAThread]
     public static int Main(string[] a)
     {
         if (a.Length == 2 && a[0] == "--guard") { try { using var p = Process.GetProcessById(int.Parse(a[1])); p.WaitForExit(); } catch (ArgumentException) { } Thread.Sleep(400); Shell.Restore(); return 0; }
+        if (a.Length == 1 && a[0] == "--icons") return IconReader.Serve();
         if (a.Contains("--restore"))
         {
             if (EventWaitHandle.TryOpenExisting(Quit, out var q)) { q.Set(); for (int i = 0; i < 30 && Mutex.TryOpenExisting(One, out var m); i++) { m.Dispose(); Thread.Sleep(100); } }

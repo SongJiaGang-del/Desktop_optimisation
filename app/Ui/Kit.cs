@@ -43,6 +43,21 @@ public static class Kit
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut }; var d = TimeSpan.FromMilliseconds(380); var t = new TranslateTransform(); e.RenderTransform = t;
         t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5, 0, d) { EasingFunction = ease }); e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, d) { EasingFunction = ease });
     }
+    // ---- Smooth scrolling of a ScrollViewer ----
+    static readonly DependencyProperty At = DependencyProperty.RegisterAttached("At", typeof(double), typeof(Kit), new PropertyMetadata(0.0, (o, e) => ((ScrollViewer)o).ScrollToVerticalOffset((double)e.NewValue))), Goal = DependencyProperty.RegisterAttached("Goal", typeof(double), typeof(Kit), new PropertyMetadata(-1.0));
+    static readonly CubicEase Out = new() { EasingMode = EasingMode.EaseOut };
+    /// <summary>The wheel moves the list with a short glide. Several notches in a row add up.</summary>
+    public static void Glide(ScrollViewer s) => s.PreviewMouseWheel += (_, e) => { e.Handled = true; double goal = (double)s.GetValue(Goal); Move(s, (goal < 0 ? s.VerticalOffset : goal) - e.Delta * .8, 220); };
+    static void Move(ScrollViewer s, double to, int ms)
+    {
+        to = Math.Clamp(to, 0, s.ScrollableHeight); s.SetValue(Goal, to); var a = new DoubleAnimation(s.VerticalOffset, to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = Out, FillBehavior = FillBehavior.Stop }; a.Completed += (_, _) => { if ((double)s.GetValue(Goal) == to) { s.SetValue(Goal, -1.0); s.ScrollToVerticalOffset(to); } }; s.BeginAnimation(At, a);
+    }
+    public static void Jump(ScrollViewer s, double to) { s.BeginAnimation(At, null); s.SetValue(Goal, -1.0); s.UpdateLayout(); s.ScrollToVerticalOffset(to); }
+    /// <summary>Scrolls just far enough to show this element of the list.</summary>
+    public static void Show(ScrollViewer s, FrameworkElement e)
+    {
+        s.UpdateLayout(); if (!e.IsDescendantOf(s)) return; double y = e.TranslatePoint(new Point(), s).Y + s.VerticalOffset; if (y < s.VerticalOffset) Move(s, y - 8, 140); else if (y + e.ActualHeight > s.VerticalOffset + s.ViewportHeight) Move(s, y + e.ActualHeight - s.ViewportHeight + 8, 140);
+    }
     public static void Fade(UIElement e, double to, int ms = 160) => e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)));
 
     // ---- Icons, drawn on a 24 x 24 grid ----
@@ -53,6 +68,7 @@ public static class Kit
         ["none"] = ("", ""), ["search"] = (C(10.5, 10.5, 6) + "M15,15 L20,20", ""),
         ["gear"] = ("M4,7 H12.8 M17.2,7 H20 M4,17 H6.8 M11.2,17 H20 " + C(15, 7, 2.2) + C(9, 17, 2.2), ""),
         ["drop"] = ("M12,3.2 C11.2,5.6 5.8,10.4 5.8,14.6 A6.2,6.2 0 0 0 18.2,14.6 C18.2,10.4 12.8,5.6 12,3.2 Z M8.9,14.8 A3.2,3.2 0 0 0 10.6,17.5", ""), ["task"] = ("M5,19 V13 M10,19 V8 M15,19 V11 M20,19 V5", ""),
+        ["slim"] = ("M5,12 H19 M12,3.5 V8.8 M9.2,6.2 L12,9 L14.8,6.2 M12,20.5 V15.2 M9.2,17.8 L12,15 L14.8,17.8", ""),
         ["up"] = ("M6,14 L12,8 L18,14", ""), ["back"] = ("M14.5,6 L8.5,12 L14.5,18", ""), ["check"] = ("M6,12.5 L10,16.5 L18,7.5", ""), ["close"] = ("M7,7 L17,17 M17,7 L7,17", ""), ["plus"] = ("M12,6 V18 M6,12 H18", ""),
         ["lock"] = ("M8.5,11 H15.5 A2.5,2.5 0 0 1 18,13.5 V17.5 A2.5,2.5 0 0 1 15.5,20 H8.5 A2.5,2.5 0 0 1 6,17.5 V13.5 A2.5,2.5 0 0 1 8.5,11 Z M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8 V11", ""),
         ["unlock"] = ("M8.5,11 H15.5 A2.5,2.5 0 0 1 18,13.5 V17.5 A2.5,2.5 0 0 1 15.5,20 H8.5 A2.5,2.5 0 0 1 6,17.5 V13.5 A2.5,2.5 0 0 1 8.5,11 Z M8.5,11 V8 A3.5,3.5 0 0 1 15.2,6.6", ""),
@@ -104,12 +120,28 @@ public sealed class Icon : FrameworkElement
     protected override void OnRender(DrawingContext d) { if (brush != null) Kit.DrawIcon(d, kind, new Rect(0, 0, ActualWidth, ActualHeight), brush, Stroke); }
 }
 
-/// <summary>Flat button: only its fill changes on hover, press or selection.</summary>
+/// <summary>One centred line of text in a box of known size. Lists with hundreds of entries use it, because a TextBlock works its line out several times over.</summary>
+public sealed class Caption : FrameworkElement
+{
+    readonly string text; readonly double size; readonly Brush ink; FormattedText? line;
+    public Caption(string text, double size, Brush ink, double width) { this.text = text; this.size = size; this.ink = ink; Width = width; Height = Math.Ceiling(size * 1.36); HorizontalAlignment = HorizontalAlignment.Center; IsHitTestVisible = false; }
+    static readonly Typeface Face = new(Kit.Sans, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    /// <summary>Where the letters are, for the glass behind them.</summary>
+    public Rect Ink { get { double w = Math.Min(line?.Width ?? 0, Width); return new Rect((Width - w) / 2, 0, w, Height); } }
+    protected override void OnRender(DrawingContext d)
+    {
+        line ??= new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, size, ink, VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = Width, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center }; d.DrawText(line, new Point(0, (Height - line.Height) / 2));
+    }
+}
+
+/// <summary>Flat button: only its fill changes on hover, press or selection, with a short transition.</summary>
 public class Btn : Button
 {
     static readonly ControlTemplate Tpl = (ControlTemplate)XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='{TemplateBinding VerticalContentAlignment}'/></ControlTemplate>");
     public double Radius = 9; readonly Theme t; bool selected; public Brush? Rest, SelectedFill;
-    public bool Selected { get => selected; set { if (selected == value) return; selected = value; InvalidateVisual(); } }
+    static readonly DependencyProperty Over = Level("Over"), Chosen = Level("Chosen"); static DependencyProperty Level(string n) => DependencyProperty.Register(n, typeof(double), typeof(Btn), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    void To(DependencyProperty p, bool on, int ms) { double v = on ? 1 : 0; if (IsVisible) BeginAnimation(p, new DoubleAnimation(v, TimeSpan.FromMilliseconds(ms))); else { BeginAnimation(p, null); SetValue(p, v); } }
+    public bool Selected { get => selected; set { if (selected == value) return; selected = value; To(Chosen, value, value ? 90 : 160); } }
     public Btn(Theme t, object? content = null, Action? click = null)
     {
         // The system style adds 1px of padding, which would clip content that fills the button.
@@ -119,10 +151,12 @@ public class Btn : Button
     protected override void OnRender(DrawingContext d)
     {
         var r = new Rect(0, 0, ActualWidth, ActualHeight); double k = Math.Min(Radius, ActualHeight / 2);
-        d.DrawRoundedRectangle(Selected ? SelectedFill ?? t.Fill2 : IsMouseOver ? t.Fill2 : Rest ?? Brushes.Transparent, null, r, k, k);
+        double on = (double)GetValue(Chosen), over = (double)GetValue(Over) * (1 - on); d.DrawRoundedRectangle(Rest ?? Brushes.Transparent, null, r, k, k);
+        if (over > 0) { d.PushOpacity(over); d.DrawRoundedRectangle(t.Fill2, null, r, k, k); d.Pop(); } if (on > 0) { d.PushOpacity(on); d.DrawRoundedRectangle(SelectedFill ?? t.Fill2, null, r, k, k); d.Pop(); }
+        if (IsPressed) d.DrawRoundedRectangle(t.Groove, null, r, k, k);
         if (IsKeyboardFocused && InputManager.Current.MostRecentInputDevice is KeyboardDevice) d.DrawRoundedRectangle(null, new Pen(t.Accent, 2), new Rect(1, 1, Math.Max(r.Width - 2, 0), Math.Max(r.Height - 2, 0)), k, k);
     }
-    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) { base.OnPropertyChanged(e); if (e.Property == IsMouseOverProperty || e.Property == IsKeyboardFocusedProperty) InvalidateVisual(); }
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) { base.OnPropertyChanged(e); if (e.Property == IsMouseOverProperty) To(Over, IsMouseOver, IsMouseOver ? 80 : 180); else if (e.Property == IsKeyboardFocusedProperty || e.Property == IsPressedProperty) InvalidateVisual(); }
 }
 
 /// <summary>A window onto a longer list, with a slim bar beside it. The bar looks and works like the one of the large folders.</summary>
@@ -149,7 +183,7 @@ public sealed class Scroller : Grid
     {
         double far = Far; to = Math.Clamp(to, 0, far); rail.Visibility = far > 1 ? Visibility.Visible : Visibility.Collapsed;
         if (far > 1) { thumb.Height = Math.Min(Math.Max(Height * Height / length, 22), Height); thumb.Margin = new Thickness(0, (Height - thumb.Height) * to / far, 0, 0); } if (Math.Abs(to - Offset) < .01) return;
-        Offset = to; slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        Offset = to; (Window.GetWindow(this) as SceneWindow)?.Scene.Stir(ms); slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
     }
     /// <summary>False if there is nothing to scroll.</summary>
     public bool Wheel(double by) { if (Far <= 1) return false; To(Offset + by); return true; }
@@ -196,6 +230,8 @@ public sealed class Switch : ToggleButton
         this.t = t; Template = null; Width = 46; Height = 28; FocusVisualStyle = null; Cursor = Cursors.Hand; IsChecked = on; SetValue(KProp, on ? 1.0 : 0.0); this.Name(name);
         Click += (_, _) => { BeginAnimation(KProp, new DoubleAnimation(IsChecked == true ? 1 : 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = new CubicEase() }); changed(IsChecked == true); };
     }
+    /// <summary>Follows a choice that was made elsewhere.</summary>
+    public void Show(bool on) { if (IsChecked == on) return; IsChecked = on; BeginAnimation(KProp, null); SetValue(KProp, on ? 1.0 : 0.0); }
     protected override void OnRender(DrawingContext d)
     {
         double k = (double)GetValue(KProp); var r = new Rect(0, 0, 46, 28);
@@ -219,6 +255,7 @@ public sealed class Segment : Border
         }
     }
     public void Set(string v) { foreach (var (k, b) in all) b.Selected = k == v; }
+    internal void DevPick(string v) => all.First(x => x.v == v).b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 }
 
 public static class Input

@@ -22,7 +22,8 @@ public static class Shell
     /// <summary>Waits until everything queued so far has reached Explorer.</summary>
     public static void Drain() { Gate.Set(); var e = new ManualResetEventSlim(); work.Add(e.Set); e.Wait(6000); }
     public static bool Safe;                       // started with --safe: leave the shell alone
-    static IEnumerable<nint> Bars() { for (nint h = 0; (h = Native.FindWindowEx(0, h, "Shell_TrayWnd", null)) != 0;) yield return h; for (nint h = 0; (h = Native.FindWindowEx(0, h, "Shell_SecondaryTrayWnd", null)) != 0;) yield return h; }
+    static IEnumerable<nint> Bars() => Found().Where(h => h != TrayMenus.Stand);
+    static IEnumerable<nint> Found() { for (nint h = 0; (h = Native.FindWindowEx(0, h, "Shell_TrayWnd", null)) != 0;) yield return h; for (nint h = 0; (h = Native.FindWindowEx(0, h, "Shell_SecondaryTrayWnd", null)) != 0;) yield return h; }
     /// <summary>For tests, which run without hiding anything: go through the real steps with the taskbar only, or veil and unveil it directly.</summary>
     internal static string DevBars(string v) { if (v == "apply") { Safe = false; Apply(); Drain(); } if (v == "peek") Uncover(); foreach (var h in Bars()) { if (v == "veil") Veil.Put(h); if (v == "lift") Veil.Lift(h); } return string.Join("; ", Bars().Select(Veil.State)); }
     static nint Icons()
@@ -125,7 +126,7 @@ public sealed class AppBar(nint hwnd, uint message, uint edge = 1)
     }
     public void Set(RECT r)
     {
-        want = r; if (Shell.Safe) return; bool first = !on; on = true;
+        want = r; if (Shell.Safe && !Dev.Reserve) return; bool first = !on; on = true;
         Shell.Later(() => { var d = new Native.APPBARDATA { Size = Size, Hwnd = hwnd, Msg = message, Edge = edge, Rc = r }; if (first) Native.SHAppBarMessage(0, ref d); Native.SHAppBarMessage(2, ref d); d.Rc = r; Native.SHAppBarMessage(3, ref d); });
     }
     public void Remove() { if (!on) return; on = false; Shell.Later(() => { var d = new Native.APPBARDATA { Size = Size, Hwnd = hwnd }; Native.SHAppBarMessage(1, ref d); }); }

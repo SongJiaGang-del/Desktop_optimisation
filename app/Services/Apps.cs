@@ -5,11 +5,16 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace Droplet;
 
 /// <summary>An app icon prepared for a rounded tile: square artwork fills it, anything else sits on a light base.</summary>
-public sealed record TileArt(ImageSource Image, bool Full, Color Base);
+public sealed record TileArt(ImageSource Image, bool Full, Color Base)
+{
+    /// <summary>The finished tiles, by size in pixels.</summary>
+    public readonly System.Collections.Concurrent.ConcurrentDictionary<int, BitmapSource> Faces = [];
+}
 
 public sealed class AppEntry
 {
@@ -49,7 +54,7 @@ public static class Apps
     public static void Start()
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        Sta(() => { foreach (var a in queue.GetConsumingEnumerable()) try { a(); } catch (Exception e) { Log.Write("icon", e); } }, "icons");
+        Sta(() => { IconReader.Prepare(); foreach (var a in queue.GetConsumingEnumerable()) try { a(); } catch (Exception e) { Log.Write("icon", e); } }, "icons");
         Refresh(); Watch();
     }
     static readonly List<FileSystemWatcher> watch = []; static Timer? later; static readonly string[] DeskDirs = [Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)];
@@ -210,9 +215,9 @@ public static class Apps
     /// <summary>Crops the icon to its visible part and decides whether it already fills a square.</summary>
     public static TileArt? LoadArt(string target)
     {
-        var px = Native.ShellIcon(target, 256, out int w, out int h); if (px == null) return null;
+        var px = IconReader.Read(target, 256, out int w, out int h); if (px == null) return null;
         // Programs with only small artwork come back as a tiny picture inside an empty frame; their real size looks better.
-        if (Tiny(px, w, h) && Native.ShellIcon(target, 48, out int w2, out int h2) is { } small) { px = small; w = w2; h = h2; }
+        if (Tiny(px, w, h) && IconReader.Read(target, 48, out int w2, out int h2) is { } small) { px = small; w = w2; h = h2; }
         int l = w, t = h, r = -1, b = -1; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 24) { l = Math.Min(l, x); r = Math.Max(r, x); t = Math.Min(t, y); b = Math.Max(b, y); }
         if (r < l) return null; int cw = r - l + 1, ch = b - t + 1, solid = 0;
         for (int y = t; y <= b; y++) for (int x = l; x <= r; x++) if (px[(y * w + x) * 4 + 3] >= 200) solid++;
@@ -243,19 +248,41 @@ public static class Pinyin
     }
 }
 
-/// <summary>Rounded tile that shows an app icon.</summary>
-public sealed class Tile : Border
+/// <summary>
+/// Rounded tile that shows an app icon. The finished tile is painted once, on the icon thread, and then only copied to the screen:
+/// clipping and scaling the artwork again on every frame is what used to halve the frame rate of everything that moves.
+/// </summary>
+public sealed class Tile : FrameworkElement
 {
-    static readonly Brush Light = Make(); static Brush Make() { var b = new LinearGradientBrush(Colors.White, Color.FromRgb(234, 238, 242), 90); b.Freeze(); return b; }
-    readonly Image img = new() { Stretch = Stretch.Uniform };
-    AppEntry? app;
-    public Tile(double size) { Width = Height = size; CornerRadius = new CornerRadius(size * .28); Clip = new RectangleGeometry(new Rect(0, 0, size, size), size * .28, size * .28); Background = Light; Child = img; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); Unloaded += (_, _) => { if (app != null) app.ArtReady -= Draw; }; }
-    public Tile(double size, AppEntry a) : this(size) => Show(a);
-    public void Show(AppEntry a) { if (app != null) app.ArtReady -= Draw; app = a; a.ArtReady += Draw; Draw(); }
+    AppEntry? app; ImageSource? face; double swell;
+    /// <summary>How much larger than its size it may be drawn, so that it stays sharp there.</summary>
+    public double Swell { set { if (Math.Abs(value - swell) < .01) return; swell = value; Draw(); } }
+    public Tile(double size, double swell = 1) { Width = Height = size; this.swell = swell; Unloaded += (_, _) => { if (app != null) app.ArtReady -= Draw; }; }
+    public Tile(double size, AppEntry a, double swell = 1) : this(size, swell) => Show(a);
+    public void Show(AppEntry a) { if (app != null) app.ArtReady -= Draw; app = a; a.ArtReady += Draw; face = null; Draw(); }
     void Draw()
     {
-        var a = app?.Art; img.Source = a?.Image; if (a == null) return;
-        double s = a.Full ? Width * 1.03 : Width * .72; img.Width = img.Height = s; img.Margin = new Thickness((Width - s) / 2); Background = a.Full ? new SolidColorBrush(a.Base) : Light;
+        int px = (int)Math.Ceiling(Width * swell * VisualTreeHelper.GetDpi(this).PixelsPerDip); var a = app?.Art; var was = face;
+        if (a != null && a.Faces.TryGetValue(px, out var f)) face = f; else { face ??= Blank(px); if (a != null) Apps.IconQueue(() => { a.Faces.TryAdd(px, Bake(a, px)); Dispatcher.BeginInvoke(DispatcherPriority.Background, Draw); }); }
+        if (face != was) InvalidateVisual();
+    }
+    protected override void OnDpiChanged(DpiScale a, DpiScale b) { base.OnDpiChanged(a, b); Draw(); }
+    protected override void OnRender(DrawingContext d)
+    {
+        var r = new Rect(0, 0, ActualWidth, ActualHeight); if (swell > 1) { d.DrawImage(face, r); return; }
+        d.PushGuidelineSet(Edges(r)); d.DrawImage(face, r); d.Pop();   // on whole pixels, or it would be blurred
+    }
+    static GuidelineSet Edges(Rect r) { var g = new GuidelineSet([r.Left, r.Right], [r.Top, r.Bottom]); g.Freeze(); return g; }
+    static readonly Brush Light = Make(); static Brush Make() { var b = new LinearGradientBrush(Colors.White, Color.FromRgb(234, 238, 242), 90); b.Freeze(); return b; }
+    static readonly Dictionary<int, BitmapSource> blanks = []; static BitmapSource Blank(int px) => blanks.TryGetValue(px, out var b) ? b : blanks[px] = Bake(null, px);
+    static BitmapSource Bake(TileArt? a, int px)
+    {
+        var v = new DrawingVisual(); RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality); var r = new Rect(0, 0, px, px); double k = px * .28;
+        using (var g = v.RenderOpen())
+        {
+            var back = Light; if (a is { Full: true }) { back = new SolidColorBrush(a.Base); back.Freeze(); } g.DrawRoundedRectangle(back, null, r, k, k); if (a != null) { var clip = new RectangleGeometry(r, k, k); clip.Freeze(); g.PushClip(clip); double s = a.Full ? px * 1.03 : px * .72; g.DrawImage(a.Image, new Rect((px - s) / 2, (px - s) / 2, s, s)); g.Pop(); }
+        }
+        var o = new RenderTargetBitmap(px, px, 96, 96, PixelFormats.Pbgra32); o.Render(v); o.Freeze(); return o;
     }
     public static Border Glyph(Theme t, string icon, double size) => new() { Width = size, Height = size, CornerRadius = new CornerRadius(size * .28), Background = t.Fill2, Child = new Grid { Children = { Kit.Icon(icon, size * .54, t.Ink, 1.5) } } };
 }

@@ -16,14 +16,14 @@
     <ApplicationIcon>Droplet.ico</ApplicationIcon>
     <AssemblyTitle>水滴桌面</AssemblyTitle>
     <Product>水滴桌面</Product>
-    <Version>0.6.3</Version>
+    <Version>0.9.0</Version>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <TieredPGO>true</TieredPGO>
     <PublishReadyToRun>true</PublishReadyToRun>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <DebugType>embedded</DebugType>
-    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <NoWarn>$(NoWarn);CA1416;WFO0003</NoWarn>
   </PropertyGroup>
   <ItemGroup>

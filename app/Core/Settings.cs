@@ -30,6 +30,10 @@ public sealed class Settings
         ["focus"] = new() { Detail = 12, On = new() { ["weather"] = false, ["agenda"] = true, ["media"] = false, ["system"] = false } },
         ["fun"] = new() { Detail = 58, On = new() { ["weather"] = true, ["agenda"] = false, ["media"] = true, ["system"] = true } },
     };
+    /// <summary>The main monitor shows as little as the others: only a short top bar. Nothing else is changed, so leaving it brings everything back as it was.</summary>
+    public bool Slim { get; set; }
+    public bool SlimDock { get; set; }               // whether the Dock stays on a slim desktop; it is always shown there
+    public int SlimGap { get; set; } = 75;           // how far from the screen edge it floats then, 10 to 200
     public Dictionary<string, int> Lock { get; set; } = [];
     public Dictionary<string, Place> Places { get; set; } = new()
     {
@@ -38,6 +42,9 @@ public sealed class Settings
     };
     public int Clarity { get; set; } = 56;
     public int Refract { get; set; } = 70;
+    public string Look { get; set; } = "clear";      // clear, thick, frost; see Look.All
+    public string Behind { get; set; } = "real";     // what floating glass shows: real (the windows below it) or wall (the wallpaper)
+    public int Rate { get; set; } = 30;              // how often per second the picture behind the glass is renewed
     public string Tone { get; set; } = "auto";       // auto, light, dark
     public string TimeStyle { get; set; } = "full";  // in the top bar: time, day, full (with the year), week (with year and weekday)
     public string Perf { get; set; } = "auto";       // auto, fx, lite
@@ -48,6 +55,7 @@ public sealed class Settings
     public List<Pin>? Pins { get; set; }
     public List<Zone> Zones { get; set; } = [];      // large folders made by the user
     public bool TaskbarRead { get; set; }            // the Windows taskbar's pins have been taken over
+    public bool DockAll { get; set; } = true;        // the other monitors have a Dock as well
     public int DockSize { get; set; } = 50;          // icon size, 36 to 76
     public string DockSide { get; set; } = "bottom"; // top, left, bottom, right
     public int DockGap { get; set; } = 10;           // distance from the screen edge, not used while the Dock always stays
@@ -61,7 +69,7 @@ public sealed class Settings
 
     [System.Text.Json.Serialization.JsonIgnore] public ModeState Now => Modes[Mode];
     public int Level(string w) => Lock.TryGetValue(w, out var v) ? v : Now.Detail;
-    public bool Shows(Zone z) => Now.Detail >= 5 && Now.On.GetValueOrDefault(z.Key, true);   // below 5 the slider reads "only the time"
+    public bool Shows(Zone z) => !Slim && Now.Detail >= 5 && Now.On.GetValueOrDefault(z.Key, true);   // below 5 the slider reads "only the time"
 }
 
 /// <summary>Settings file and the "something changed" signal every window listens to.</summary>

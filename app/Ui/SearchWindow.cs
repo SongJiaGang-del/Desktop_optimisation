@@ -17,26 +17,31 @@ public sealed class SearchWindow : SceneWindow
     readonly DispatcherTimer tap = new(); Hit? tapped; long tapAt; Action? undo; const int Most = 300;
     const double Wd = 640; readonly Panel p; readonly TextBox box; readonly ContentControl list = new() { Focusable = false }; readonly ScrollViewer scroll; List<Hit> hits = []; List<Hit> files = []; readonly List<Btn> rows = []; int sel; bool grid; readonly DispatcherTimer wait = new() { Interval = TimeSpan.FromMilliseconds(70) }; int turn, retry;
 
-    public SearchWindow(Monitor m, Theme t) : base(m, t, Region(m, (m.Width - Wd) / 2 - 40, m.Height * .15, Wd + 80, 620), true, true)
+    public SearchWindow(Monitor m, Theme t) : base(m, t, Region(m, (m.Width - Wd) / 2 - 40, m.Height * .15 - Head + 22, Wd + 80, 598 + Head), true, true)
     {
-        var f = Input.Make(t, "搜索应用和文件，或输入算式、模式名", 21, out box); var esc = new Border { CornerRadius = new CornerRadius(7), Background = t.Fill, Padding = new Thickness(8, 3, 8, 3), Child = end = Kit.Text("Esc", 12, t.Ink2), VerticalAlignment = VerticalAlignment.Center }; esc.MouseLeftButtonUp += (_, _) => Dismiss(); ask = (TextBlock)f.Children[0];
-        scroll = new ScrollViewer { Content = list, MaxHeight = 474, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false };
-        p = Scene.Add(30, Kit.Stack(Kit.Row("a*a", Kit.Icon("search", 25, t.Ink), f.M(13, 0, 13), esc).M(8, 2, 8, 14), bar, scroll).M(18, 18, 18, 18), .30); ((FrameworkElement)p.Body!).Width = Wd - 36; p.Origin = new Point(Wd / 2 + 40, 0);
-        box.TextChanged += (_, _) => { files = []; sel = 0; Fill(); wait.Stop(); wait.Start(); }; wait.Tick += (_, _) => { wait.Stop(); FindFiles(); }; PreviewKeyDown += Keys; Deactivated += (_, _) => { if (!Dev.On) Dismiss(); }; Apps.Loaded += Fill;
-        tap.Tick += (_, _) => { tap.Stop(); Go(tapped!); }; MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) Back(); };
+        Scene.Deep = true; var f = Input.Make(t, "搜索应用和文件，或输入算式、模式名", 21, out box); var esc = new Border { CornerRadius = new CornerRadius(7), Background = t.Fill, Padding = new Thickness(8, 3, 8, 3), Child = end = Kit.Text("Esc", 12, t.Ink2), VerticalAlignment = VerticalAlignment.Center }; esc.MouseLeftButtonUp += (_, _) => Dismiss(); ask = (TextBlock)f.Children[0];
+        scroll = new ScrollViewer { Content = list, MaxHeight = 474, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false }; Kit.Glide(scroll);
+        p = Scene.Add(30, Kit.Stack(Kit.Row("a*a", Kit.Icon("search", 25, t.Ink), f.M(13, 0, 13), esc).M(8, 2, 8, 14), bar, scroll).M(18, 18, 18, 18), .30); ((FrameworkElement)p.Body!).Width = Wd - 36; p.Origin = new Point(Wd / 2 + 40, Head - 14);
+        box.TextChanged += (_, _) => { if (quiet) return; files = []; sel = 0; Fill(); wait.Stop(); wait.Start(); }; wait.Tick += (_, _) => { wait.Stop(); FindFiles(); }; PreviewKeyDown += Keys; Deactivated += (_, _) => { if (!Dev.On) Dismiss(); }; Apps.Loaded += Again;
+        tap.Tick += (_, _) => { tap.Stop(); Go(tapped!); }; later.Tick += (_, _) => { later.Stop(); building = false; Build(6); }; MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) Back(); };
     }
     public bool Desk { get; private set; }
     /// <param name="zone">Choose for this large folder instead of opening things.</param>
-    public void Open(bool desk, Zone? zone = null) { Desk = desk; into = zone; trail.Clear(); inside = null; reading++; tapped = null; scroll.MaxHeight = zone == null ? 474 : 430; ask.Text = zone == null ? "搜索应用和文件，或输入算式、模式名" : $"搜索，点一下放进「{zone.Name}」，再点取出"; end.Text = zone == null ? "Esc" : "完成"; scroll.ScrollToTop(); box.Text = ""; files = []; sel = 0; Fill(); if (!IsVisible) Show(); Scene.Paused = false; Activate(); Native.SetForegroundWindow(H); box.Focus(); Fill(); }
+    public void Open(bool desk, Zone? zone = null) { Desk = desk; into = zone; trail.Clear(); inside = null; reading++; tapped = null; scroll.MaxHeight = zone == null ? 474 : 430; ask.Text = zone == null ? "搜索应用和文件，或输入算式、模式名" : $"搜索，点一下放进「{zone.Name}」，再点取出"; end.Text = zone == null ? "Esc" : "完成"; quiet = true; box.Text = ""; quiet = false; files = []; sel = 0; Fill(); To(0); Rise(); box.Focus(); }
+    bool quiet; void Again() { if (Up) Fill(); }
+    /// <summary>Takes the old entries apart now, not when the window is wanted again.</summary>
+    void Empty() => Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => { if (Up) return; todo.Clear(); list.Content = null; scroll.UpdateLayout(); });
+    /// <summary>A first opening without anybody seeing it: loads fonts and icons.</summary>
+    public void Prepare() { if (IsVisible) return; Fill(); Warm(p, Empty); }
     internal void Type(string q) => box.Text = q;
     /// <summary>Never stay on top of an app that has taken over.</summary>
-    public void Check() { if (IsVisible && !IsActive && !Dev.On) Dismiss(); }
-    public void Dismiss() { if (!IsVisible) return; wait.Stop(); if (tap.IsEnabled) { tap.Stop(); Go(tapped!); } p.On = false; p.W = p.H = 0; Hide(); Scene.Paused = true; }
+    public void Check() { if (Up && !IsActive && !Dev.On) Dismiss(); }
+    public void Dismiss() { if (!Up) return; wait.Stop(); if (tap.IsEnabled) { tap.Stop(); Go(tapped!); } Sink(p, new Point(Wd / 2 + 40, Head), () => { Hide(); Scene.Paused = true; Empty(); }); }
 
     void FindFiles()
     {
         var q = box.Text.Trim(); if (q.Length < 2 || trail.Count > 0) return; int my = ++turn; if (!Everything.Available) { if (Everything.Wake() && retry++ < 12) { wait.Interval = TimeSpan.FromMilliseconds(350); wait.Start(); } return; } retry = 0; wait.Interval = TimeSpan.FromMilliseconds(70);
-        Everything.Query(App.Hub, q + " !\"$Recycle.Bin\" !\\Windows\\ !\\node_modules\\", 40, r => { if (my != turn || !IsVisible) return; files = r.Where(x => !Apps.Desk.Any(d => d.Target.Equals(x.path, StringComparison.OrdinalIgnoreCase))).OrderBy(x => Rank(x.path, q)).Take(5).Select(x => new Hit(Path.GetFileName(x.path.TrimEnd('\\')) is { Length: > 0 } n ? n : x.path, x.folder ? "文件夹" : "文件", () => Apps.Open(x.path), null, x.folder ? "files" : "doc", Path.GetDirectoryName(x.path), x.path)).ToList(); Fill(); });
+        Everything.Query(App.Hub, q + " !\"$Recycle.Bin\" !\\Windows\\ !\\node_modules\\", 40, r => { if (my != turn || !Up) return; files = r.Where(x => !Apps.Desk.Any(d => d.Target.Equals(x.path, StringComparison.OrdinalIgnoreCase))).OrderBy(x => Rank(x.path, q)).Take(5).Select(x => new Hit(Path.GetFileName(x.path.TrimEnd('\\')) is { Length: > 0 } n ? n : x.path, x.folder ? "文件夹" : "文件", () => Apps.Open(x.path), null, x.folder ? "files" : "doc", Path.GetDirectoryName(x.path), x.path)).ToList(); Fill(); });
     }
     static int Rank(string p, string q) { var n = Path.GetFileNameWithoutExtension(p); return (n.Equals(q, StringComparison.OrdinalIgnoreCase) ? 0 : n.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 40 : 90) + Math.Min(p.Count(c => c == '\\') * 3, 40) + (p.Contains("AppData", StringComparison.OrdinalIgnoreCase) ? 60 : 0); }
     static int Score(AppEntry a, string s) => a.Name.StartsWith(s, StringComparison.OrdinalIgnoreCase) ? 4 : a.Initials.StartsWith(s) ? 3 : a.Name.Contains(s, StringComparison.OrdinalIgnoreCase) ? 2 : a.Exe != null && Path.GetFileNameWithoutExtension(a.Exe).StartsWith(s, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
@@ -49,7 +54,7 @@ public sealed class SearchWindow : SceneWindow
             return l.Select(a => (k: Score(a, s), a)).Where(x => x.k > 0).OrderByDescending(x => x.k).ThenBy(x => x.a.Name.Length).Take(60).Select(x => Of(x.a)).ToList();
         }
         if (Calc.Try(q, out var v)) { var r = v.ToString("0.##########"); o.Add(new Hit($"{q} = {r}", "复制结果", () => { try { Clipboard.SetText(r); App.Toast("结果已复制"); } catch { } }, null, "calc")); }
-        if (int.TryParse(s.Replace("信息度", "").Trim().TrimEnd('%'), out var d) && d is >= 0 and <= 100) o.Add(new Hit($"把信息度调到 {d}", "操作", () => App.SetDetail(d), null, "gear")); foreach (var m in Modes.All) if (m.name.Contains(s) || "模式".Contains(s) || Pinyin.Initials(m.name + "模式").StartsWith(s) && s.Length > 1) o.Add(new Hit($"切换到{m.name}模式", "操作", () => App.SetMode(m.id), null, m.icon));
+        if (int.TryParse(s.Replace("信息度", "").Trim().TrimEnd('%'), out var d) && d is >= 0 and <= 100) o.Add(new Hit($"把信息度调到 {d}", "操作", () => App.SetDetail(d), null, "gear")); foreach (var m in Modes.Choices) if (m.name.Contains(s) || "模式".Contains(s) || Pinyin.Initials(m.name + "模式").StartsWith(s) && s.Length > 1) o.Add(new Hit($"切换到{m.name}模式", "操作", () => App.SetMode(m.id), null, m.icon));
         if ("设置".Contains(s) || s == "sz") o.Add(new Hit("打开设置", "操作", () => App.ShowSettings(), null, "gear")); Known(); return o.Take(9).ToList();
         void Known() { o.AddRange(Apps.All.Concat(Apps.Desk.Where(a => a.Kind is not ("应用" or "桌面"))).Select(a => (k: Score(a, s) * 2 - (a.Kind == "应用" ? 0 : 1), a)).Where(x => x.k > 0 && Want(x.a.Target)).OrderByDescending(x => x.k).ThenBy(x => x.a.Name.Length).Take(into == null ? 6 : 24).Select(x => Of(x.a))); o.AddRange(files.Where(f => Want(f.Target))); }
     }
@@ -81,10 +86,15 @@ public sealed class SearchWindow : SceneWindow
     void Back() { if (into == null || trail.Count == 0) return; double at = trail[^1].at; trail.RemoveAt(trail.Count - 1); Read(at); }
     void Read(double at = 0)
     {
-        inside = null; files = []; sel = 0; int my = ++reading; box.Text = ""; box.Focus(); if (trail.Count == 0) { Fill(); To(at); return; } var dir = trail[^1].path; Fill(); To(0);
+        inside = null; files = []; sel = 0; int my = ++reading; quiet = true; box.Text = ""; quiet = false; box.Focus(); if (trail.Count == 0) { Fill(); To(at); return; } var dir = trail[^1].path; Fill(); To(0);
         Task.Run(() => { try { return Apps.Inside(dir); } catch (Exception e) { Log.Write("look into: " + e.Message); return null; } }).ContinueWith(t => Dispatcher.BeginInvoke(() => { if (my != reading) return; if (t.Result == null) { App.Toast("打不开这个文件夹，可能没有权限或已被移动"); Back(); return; } inside = t.Result; Fill(); To(at); }));
     }
-    void To(double at) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(at); }
+    void To(double at) { while (todo.Count > 0 && at > 0 && Tall() < at + scroll.MaxHeight) Build(30); Kit.Jump(scroll, at); } double Tall() { scroll.UpdateLayout(); return scroll.ExtentHeight; }
+    // A long grid is built in steps: first what can be seen, the rest whenever there is time. Three hundred entries at once would stop everything for a second.
+    readonly Queue<Action> todo = new(); bool building;
+    void Build(int n) { while (todo.Count > 0 && n-- > 0) todo.Dequeue()(); if (todo.Count > 0 && !building) { building = true; Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { building = false; if (!Scene.Awake) Build(6); else if (todo.Count > 0) { building = true; later.Start(); } }); } }
+    readonly DispatcherTimer later = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    void Until(int row) { while (rows.Count <= row && todo.Count > 0) todo.Dequeue()(); }
     /// <summary>Above the list: the way back and the current folder on the left, the filter on the right.</summary>
     FrameworkElement? Bar()
     {
@@ -94,17 +104,18 @@ public sealed class SearchWindow : SceneWindow
     }
     void Fill()
     {
-        var q = box.Text.Trim(); rows.Clear(); marks.Clear(); grid = q == ""; bar.Content = Bar();
+        var q = box.Text.Trim(); todo.Clear(); rows.Clear(); marks.Clear(); grid = q == ""; bar.Content = Bar();
         if (grid)
         {
             var st = new StackPanel(); hits = []; var pins = (Store.S.Pins ?? []).Select(Apps.FromPin).ToList(); var rest = Apps.Desk.Where(a => Desk || !pins.Any(p => a.Kind == "应用" && Apps.Same(p, a))).ToList();
             void Section(string title, List<AppEntry> l, FrameworkElement? side = null)
             {
                 if (l.Count == 0) return; var head = Kit.Row("*a", Kit.Text(title, 13, T.Ink2), side ?? new Border()).M(10, hits.Count > 0 ? 14 : 0, 10, 4); st.Children.Add(head); var g = new UniformGrid { Columns = 6 }; st.Children.Add(g);
-                foreach (var a in l)
+                foreach (var a in l) { var h = Of(a); hits.Add(h); todo.Enqueue(() => Cell(a, h)); }
+                void Cell(AppEntry a, Hit h)
                 {
-                    var h = Of(a); hits.Add(h); var n = Kit.Text(a.Name, 12.5, T.Ink).M(0, 8); n.TextAlignment = TextAlignment.Center; n.MaxWidth = 92; var face = Kit.Stack(Face(h, new Tile(50, a)), n); if (!(show == "in" && trail.Count == 0) && Where(a.Target) is { } other) { var w = Kit.Text(other, 11, T.Ink2).M(0, 1); w.TextAlignment = TextAlignment.Center; w.MaxWidth = 92; face.Children.Add(w); }
-                    var b = Row(h, face, 17, new Thickness(2, 12, 2, 10)); b.VerticalContentAlignment = VerticalAlignment.Top; g.Children.Add(b);
+                    var n = new Caption(a.Name, 12.5, T.Ink, 92).M(0, 8); var face = Kit.Stack(Face(h, new Tile(50, a)), n); if (!(show == "in" && trail.Count == 0) && Where(a.Target) is { } other) { face.Children.Add(new Caption(other, 11, T.Ink2, 92).M(0, 1)); }
+                    var b = Row(h, face, 17, new Thickness(2, 12, 2, 10)); b.VerticalContentAlignment = VerticalAlignment.Top; g.Children.Add(b); if (h.Target is { } t && into != null && marks.Count > 0 && marks[^1].h == h) marks[^1].mark.Visibility = Zones.Has(into, t) ? Visibility.Visible : Visibility.Collapsed; b.Selected = rows.Count - 1 == sel;
                 }
             }
             void Say(string s) { if (hits.Count == 0) st.Children.Add(Kit.Text(s, 14, T.Ink2).M(12, 14, 12, 18)); }
@@ -122,14 +133,14 @@ public sealed class SearchWindow : SceneWindow
                 var open = new Btn(T, Kit.Text("在文件夹中打开", 13, T.Ink), () => { Dismiss(); Apps.Open(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)); }) { Height = 26, Padding = new Thickness(10, 0, 10, 0), Radius = 9, Focusable = false }.Name("在文件夹中打开");
                 if (!Desk) Section("固定的应用", pins); Section($"桌面，共 {rest.Count} 项", rest, open);
             }
-            list.Content = st;
+            list.Content = st; Until(29); Build(0);
         }
         else
         {
             hits = Look(q); var st = new StackPanel(); foreach (var h in hits) { FrameworkElement face = h.App != null ? new Tile(36, h.App) : Tile.Glyph(T, h.Glyph, 36); var txt = Kit.Stack(Kit.Text(h.Text, 15, T.Ink)); if (h.Hint != null) txt.Children.Add(Kit.Text(h.Hint, 12, T.Ink2)); txt.VerticalAlignment = VerticalAlignment.Center; var b = Row(h, Kit.Row("a*a", Face(h, face), txt.M(13, 0, 13), Kit.Text(Where(h.Target) ?? h.Kind, 12, T.Ink2)), 15, new Thickness(11, 7, 13, 7)); b.HorizontalContentAlignment = HorizontalAlignment.Stretch; st.Children.Add(b); }
             if (hits.Count == 0) { var e = Kit.Text(into != null && show != "all" ? "没有找到。可以换个关键词，或把上面的筛选改成「全部」。" : trail.Count > 0 ? "这个文件夹里没有找到。返回最外层可以搜索整台电脑。" : Everything.Available ? "没有找到。可以换个关键词，或输入拼音首字母，例如 wx。" : "没有找到。打开 Everything 后，这里也能搜索文件。", 14, T.Ink2).M(12, 16, 12, 18); st.Children.Add(e); } list.Content = st;
         }
-        sel = Math.Clamp(sel, 0, Math.Max(hits.Count - 1, 0)); Mark(); Ticks(); var z = p.Natural(Wd - 36); p.Target(40, 22, Wd, z.Height); Scene.Retint(); Scene.Wake();
+        sel = Math.Clamp(sel, 0, Math.Max(hits.Count - 1, 0)); Mark(); Ticks(); var z = p.Natural(Wd - 36); p.Target(40, Head, Wd, z.Height); Scene.Retint(); Scene.Wake();
     }
     /// <summary>While choosing for a large folder, a tick shows what is already in it.</summary>
     FrameworkElement Face(Hit h, FrameworkElement tile)
@@ -141,7 +152,7 @@ public sealed class SearchWindow : SceneWindow
     {
         var b = new Btn(T, c, () => Tap(h)) { Radius = r, Padding = pad, Focusable = false }.Name(h.Text); b.ToolTip = into != null && h.Kind == "文件夹" ? h.Text + "\n单击整个加入，双击打开" : h.Text.Length > 12 ? h.Text : null; if (into == null && h.App is { } a) b.MouseRightButtonUp += (_, _) => { Dock.Pin(a); App.Toast($"已把 {a.Name} 固定到 Dock"); }; rows.Add(b); return b;
     }
-    void Mark(bool show = false) { for (int i = 0; i < rows.Count; i++) rows[i].Selected = i == sel; if (show && sel < rows.Count) rows[sel].BringIntoView(); }
+    void Mark(bool show = false) { Until(sel); for (int i = 0; i < rows.Count; i++) rows[i].Selected = i == sel; if (show && sel < rows.Count) Kit.Show(scroll, rows[sel]); }
     void Go(Hit h)
     {
         if (into is not { } z) { Dismiss(); h.Go(); return; } if (h.Target is not { } t || !Store.S.Zones.Contains(z)) return;
@@ -159,7 +170,7 @@ public sealed class SearchWindow : SceneWindow
         if (e.Key == Key.Back && box.Text == "" && trail.Count > 0) { e.Handled = true; Back(); return; }
         if (mv != 0) { sel = Math.Clamp(sel + mv, 0, Math.Max(hits.Count - 1, 0)); Mark(true); e.Handled = true; } else if (e.Key == Key.Enter && hits.Count > 0) { e.Handled = true; Go(hits[sel]); } else if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); }
     }
-    protected override void OnClosed(EventArgs e) { Apps.Loaded -= Fill; base.OnClosed(e); }
+    protected override void OnClosed(EventArgs e) { Apps.Loaded -= Again; base.OnClosed(e); }
 }
 
 /// <summary>Plain arithmetic: + - * / ^ % and brackets.</summary>

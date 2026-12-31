@@ -18,6 +18,21 @@ public sealed class Theme
     readonly float[] lum = new float[GW * GH];
     double hue = 150, chroma = .1, mean = -1;
     double usedHue, usedMean = -9; DateTime applied; bool skyDark, ready;
+    readonly Theme? from; double below = -1; int turned; bool abrupt;
+    public Theme() { }
+    /// <summary>For glass that floats above apps: the hue of the wallpaper, but light or dark depending on what is really below it.</summary>
+    public Theme(Theme wallpaper, double? light = null) { from = wallpaper; below = light ?? -1; from.Changed += Apply; Apply(); }
+    public void Drop() { if (from != null) from.Changed -= Apply; }
+    /// <summary>Tells how bright it is below right now, or -1 if that is the wallpaper. Two answers in a row have to agree before the colours turn.</summary>
+    /// <param name="now">Turn at once and without a transition, because nothing is visible yet.</param>
+    public void Below(double light, bool now = false)
+    {
+        if (now) { below = light; abrupt = true; Apply(); abrupt = false; return; }
+        if (light < 0) { if (below >= 0) { below = -1; Apply(); } return; } bool first = below < 0; below = light;
+        if (first) Apply(); else if (Darker() == Dark) turned = 0; else if (++turned > 1) Apply();
+    }
+    /// <summary>A small dead zone stops the look from flipping back and forth on mid-grey backgrounds.</summary>
+    bool Darker() { var tone = Store.S.Tone; double m = below >= 0 ? below : mean; return tone == "dark" || (tone != "light" && m < (ready ? (Dark ? .56 : .48) : .52)); }
 
     /// <summary>Feed a GW x GH grid of BGRA pixels, top row first.</summary>
     public void Sample(ReadOnlySpan<byte> px)
@@ -48,21 +63,19 @@ public sealed class Theme
 
     public void Apply()
     {
-        if (mean < 0) mean = .6; usedHue = hue; usedMean = mean; applied = DateTime.Now;
-        var tone = Store.S.Tone;
-        // A small dead zone stops the look from flipping back and forth on mid-grey wallpapers.
-        Dark = tone == "dark" || (tone != "light" && mean < (ready ? (Dark ? .56 : .48) : .52));
+        if (from != null) { hue = from.hue; chroma = from.chroma; mean = from.mean; from.lum.CopyTo(lum, 0); }
+        if (mean < 0) mean = .6; usedHue = hue; usedMean = mean; applied = DateTime.Now; turned = 0; Dark = Darker();
         double sky = Under(0, .05, .24, .2); skyDark = sky < (ready ? (skyDark ? .60 : .50) : .55);
         double h = hue, c = chroma;
         if (Dark)
         {
-            Set(Ink, .975, .008, h); Set(Ink2, .85, .02, h); Set(Accent, .82, c, h); Set(OnAccent, .22, .04, h);
+            Set(Ink, .975, .008, h); Set(Ink2, .91, .015, h); Set(Accent, .82, c, h); Set(OnAccent, .22, .04, h);
             Set(Line, 1, 0, h, .14); Set(Fill, 1, 0, h, .09); Set(Fill2, 1, 0, h, .20); Set(Groove, 1, 0, h, .18); Set(Solid, .25, .02, h, .95);
             Tint = Rgb(.19, .022, h);
         }
         else
         {
-            Set(Ink, .27, .035, h); Set(Ink2, .41, .03, h); Set(Accent, .53, c, h); Set(OnAccent, 1, 0, h);
+            Set(Ink, .23, .035, h); Set(Ink2, .32, .03, h); Set(Accent, .53, c, h); Set(OnAccent, 1, 0, h);
             Set(Line, .30, .03, h, .13); Set(Fill, 1, 0, h, .40); Set(Fill2, 1, 0, h, .72); Set(Groove, .30, .04, h, .15); Set(Solid, .985, .006, h, .95);
             Tint = Rgb(.985, .008, h);
         }
@@ -80,18 +93,10 @@ public sealed class Theme
         for (int j = y0; j <= y1; j++) for (int i = x0; i <= x1; i++) { s += lum[j * GW + i]; n++; }
         return s / Math.Max(n, 1);
     }
-    /// <summary>How much tint a panel needs there so that its text stays readable.</summary>
-    public double TintFor(double x, double y, double w, double h, double extra)
-    {
-        double b = .66 + (.10 - .66) * Store.S.Clarity / 100.0 + extra, L = Under(x, y, w, h);
-        double need = Dark ? (L - .25) / Math.Max(L - .07, .01) : (.76 - L) / (.98 - L);
-        return Math.Clamp(Math.Max(b, need), 0, .92);
-    }
-
     void Set(SolidColorBrush b, double L, double C, double h, double alpha = 1)
     {
         var c = Rgb(L, C, h); var to = Color.FromArgb((byte)(alpha * 255), (byte)(c[0] * 255), (byte)(c[1] * 255), (byte)(c[2] * 255));
-        if (!ready) { b.Color = to; return; }
+        if (!ready || abrupt) { b.BeginAnimation(SolidColorBrush.ColorProperty, null); b.Color = to; return; }
         var now = b.Color; if (Math.Max(Math.Max(Math.Abs(now.R - to.R), Math.Abs(now.G - to.G)), Math.Max(Math.Abs(now.B - to.B), Math.Abs(now.A - to.A))) > 5) b.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(to, TimeSpan.FromMilliseconds(450)));
     }
     static double Lin(double c) => c <= .04045 ? c / 12.92 : Math.Pow((c + .055) / 1.055, 2.4);

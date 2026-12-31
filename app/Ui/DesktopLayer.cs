@@ -14,12 +14,14 @@ namespace Droplet;
 public sealed class DesktopLayer : SceneWindow
 {
     const double Gap = 14, Top0 = 46; internal const double Edge = 26;
-    public readonly ZoneBoard Zones; readonly List<Widget> widgets; readonly TextBlock date; readonly ClockGlyph glyph = new(); readonly DropShadowEffect halo; readonly DispatcherTimer clock = new(DispatcherPriority.Normal); Widget? drag; Point grab, from; bool moved, arranging, queued;
+    public readonly ZoneBoard Zones; readonly List<Widget> widgets; readonly TextBlock date; readonly ClockGlyph glyph = new(); readonly DropShadowEffect halo; readonly DispatcherTimer clock = new(DispatcherPriority.Normal); Widget? drag; Point grab, from; bool moved, arranging, queued, bare;
 
-    public DesktopLayer(Monitor m, Theme t) : base(m, t, m.Bounds, layered: false)
+    public DesktopLayer(Monitor m, Theme t) : base(m, t, m.Bounds, floats: false)
     {
-        widgets = [new WeatherWidget(t), new AgendaWidget(t), new MediaWidget(t), new SystemWidget(t)]; halo = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 10, Opacity = .55, Color = t.Halo.Color }; date = Kit.Text("", 17, t.Sky, Kit.Mid); date.Effect = halo; date.TextTrimming = TextTrimming.None; Scene.Root.Children.Add(date); t.Changed += () => halo.Color = t.Halo.Color; Scene.Clock = glyph; Scene.Root.Background = Brushes.Transparent;
-        foreach (var w in widgets) { w.P = Scene.Add(27); w.P.Body = w.Build(); w.P.Host = new Canvas { Visibility = Visibility.Hidden, Background = Brushes.Transparent }; w.P.Host.Children.Add(w.P.Body); Scene.Root.Children.Add(w.P.Host); w.P.Host.MouseWheel += (_, e) => { if (w.Wheel(e.Delta)) e.Handled = true; }; w.Resized += Queue; Wire(w); }
+        widgets = [new WeatherWidget(t), new AgendaWidget(t), new MediaWidget(t), new SystemWidget(t)]; halo = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 10, Opacity = .55, Color = t.Halo.Color }; date = Kit.Text("", 17, t.Sky, Kit.Mid); date.Effect = halo; date.CacheMode = new BitmapCache(m.Scale); date.TextTrimming = TextTrimming.None; Scene.Root.Children.Add(date); t.Changed += () => halo.Color = t.Halo.Color; Scene.Clock = glyph; if (bare = Store.S.Slim) { Scene.ClockShown = 0; date.Opacity = 0; }
+        Scene.Extra = dt => { double to = bare ? 0 : 1, was = Scene.ClockShown, n = was + (to - was) * Math.Min(1, dt * 14); if (Math.Abs(n - to) < .01) n = to; Scene.ClockShown = n; return Math.Abs(n - was); };
+        Scene.Root.Background = Brushes.Transparent;
+        foreach (var w in widgets) { w.P = Scene.Add(27); Scene.Fill(w.P, w.Build()).MouseWheel += (_, e) => { if (w.Wheel(e.Delta)) e.Handled = true; }; w.Resized += Queue; Wire(w); }
         Zones = new ZoneBoard(this); PreviewMouseDown += (_, e) => { if (Keyboard.FocusedElement is TextBox box && !box.IsMouseOver) Keyboard.ClearFocus(); };   // a click elsewhere ends typing
         MouseRightButtonUp += (_, e) => { var at = e.GetPosition(this); if (!Zones.Menu(at)) Menu(widgets.FirstOrDefault(w => w.P.Host!.IsMouseOver), at); }; PreviewMouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; clock.Tick += (_, _) => Tick(); Tick(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
     }
@@ -31,14 +33,14 @@ public sealed class DesktopLayer : SceneWindow
         if (arranging) return; arranging = true;
         try
         {
-            var s = Store.S; int d = s.Now.Detail; double size = 168 + (104 - 168) * d / 100.0, cx = Edge + 8 + Dock.Room("left"), cy = 60 + Dock.Room("top"); glyph.Update(DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)); Scene.ClockRect = new Rect(cx - size * .12, cy - size * .1, glyph.Ratio * size + size * .24, size * 1.2);
+            var s = Store.S; int d = s.Now.Detail; if (bare != s.Slim) { bare = s.Slim; Kit.Fade(date, bare ? 0 : 1, 200); } double size = 168 + (104 - 168) * d / 100.0, cx = Edge + 8 + Dock.Room("left"), cy = 60 + Dock.Room("top"); glyph.Update(DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)); Scene.ClockRect = new Rect(cx - size * .12, cy - size * .1, glyph.Ratio * size + size * .24, size * 1.2);
             Canvas.SetLeft(date, cx + 3); Canvas.SetTop(date, cy + size * .97); date.Text = DateLine(d); double col = 322 + (356 - 322) * d / 100.0; double[] x = [Edge + Dock.Room("left"), Mon.Width - Edge - col - Dock.Room("right")], first = [cy + size * .97 + 46, Top0 + 20 + Dock.Room("top")];
             // The large folders stay where the user put them, and the widgets flow around them.
             date.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); Zones.Arrange(new Rect(cx - 4, cy, Math.Max(glyph.Ratio * size, date.DesiredSize.Width) + 8, size * .97 + 28)); var taken = Zones.Taken; double floor = Mon.Height - 10 - Dock.Room("bottom");
             var order = new List<(Widget w, int k, bool show, double h)>();
             foreach (var w in widgets.OrderBy(w => s.Places[w.Id].Order))
             {
-                int lv = s.Level(w.Id); bool show = s.Now.On.GetValueOrDefault(w.Id) && lv >= (s.Lock.ContainsKey(w.Id) ? 0 : w.From); w.Show(lv); if (w.Given > w.Wish) w.Give(w.Wish);
+                int lv = s.Level(w.Id); bool show = !s.Slim && s.Now.On.GetValueOrDefault(w.Id) && lv >= (s.Lock.ContainsKey(w.Id) ? 0 : w.From); w.Show(lv); if (w.Given > w.Wish) w.Give(w.Wish);
                 order.Add((w, s.Places[w.Id].Right ? 1 : 0, show, show ? w.P.Natural(col).Height - w.Given * w.Step : 0));
             }
             double Past(int k, double at, double h) { for (bool again = true; again;) { again = false; foreach (var z in taken) if (z.Right + Gap > x[k] + .1 && z.X - Gap < x[k] + col - .1 && z.Bottom + Gap > at + .1 && z.Y - Gap < at + h - .1) { at = z.Bottom + Gap; again = true; } } return at; }
@@ -73,12 +75,12 @@ public sealed class DesktopLayer : SceneWindow
     }
     /// <summary>
     /// Shadow of a bar that lives in another window. Drawn here so that it falls on the wallpaper only and never reaches over an app.
-    /// The hidden glass is slightly smaller than the real one, which covers it.
+    /// It is slightly smaller than the glass, which covers its edge.
     /// </summary>
     public void Shade(string id, Panel of, double dx, double dy)
     {
-        if (!shades.TryGetValue(id, out var p)) { shades[id] = p = Scene.Add(of.R); p.Free = true; }
-        double x = of.X + dx + 2, y = of.Y + dy + 2, w = Math.Max(of.W - 4, 0), h = Math.Max(of.H - 4, 0); bool on = of.Shown && w > 8 && h > 8; if (!on) w = h = 0;
+        if (!shades.TryGetValue(id, out var p)) { shades[id] = p = Scene.Add(of.R); p.Free = p.Hollow = true; }
+        double x = of.X + dx + 1, y = of.Y + dy + 1, w = Math.Max(of.W - 2, 0), h = Math.Max(of.H - 2, 0); bool on = of.Shown && w > 8 && h > 8; if (!on) w = h = 0;
         if (Math.Abs(p.X - x) + Math.Abs(p.Y - y) + Math.Abs(p.W - w) + Math.Abs(p.H - h) < .05) return; p.On = on; p.X = p.TX = x; p.Y = p.TY = y; p.W = p.TW = w; p.H = p.TH = h; p.R = of.R; p.A = p.TA = of.A; Scene.Redraw();
     }
     readonly Dictionary<string, Panel> shades = [];
@@ -107,7 +109,7 @@ public sealed class DesktopLayer : SceneWindow
             bool l = s.Lock.ContainsKey(w.Id);
             MenuWindow.Show(T, [(l ? "unlock" : "lock", l ? "跟随信息度滑杆" : "锁定详细程度", () => { if (l) s.Lock.Remove(w.Id); else s.Lock[w.Id] = s.Now.Detail; Store.Touch(); }), ("hide", $"在{Modes.Now.name}模式中隐藏", () => { s.Now.On[w.Id] = false; Store.Touch(); App.Toast($"已隐藏{w.Name}，可在设置里重新打开"); }), ("gear", "设置", () => App.ShowSettings("widgets"))]); return;
         }
-        MenuWindow.Show(T, [("search", "搜索", () => App.ToggleSearch()), .. Modes.All.Where(m => m.id != s.Mode).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => App.SetMode(m.id)))), ("files", "查看桌面上的全部项目", () => App.ToggleSearch(true)), ("grid", "新建大文件夹", () => Zones.New(new Point(at.X - 40, at.Y - 24))), ("gear", "设置", () => App.ShowSettings()), ("exit", "还原并退出", App.Exit)]);
+        MenuWindow.Show(T, [("search", "搜索", () => App.ToggleSearch()), .. Modes.Choices.Where(m => m.id != Modes.Current).Select(m => (m.icon, $"切换到{m.name}模式", (Action)(() => App.SetMode(m.id)))), ("files", "查看桌面上的全部项目", () => App.ToggleSearch(true)), .. Store.S.Slim ? [] : new (string, string, Action)[] { ("grid", "新建大文件夹", () => Zones.New(new Point(at.X - 40, at.Y - 24))) }, ("gear", "设置", () => App.ShowSettings()), ("exit", "还原并退出", App.Exit)]);
     }
 
     // ---- Staying at the bottom ----

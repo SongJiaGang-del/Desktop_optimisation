@@ -27,6 +27,11 @@ public static class WinList
         var f = Native.GetForegroundWindow(); f = l.Any(w => w.H == f) ? f : Native.GetAncestor(f, 3); if (l.Any(w => w.H == f)) Front = f; else if (!l.Any(w => w.H == Front && !w.Min)) Front = 0;
         All = l; var s = Front + ";" + string.Join(";", l.OrderBy(w => w.H).Select(w => $"{w.H}{w.Title}{w.Min}")); if (s != sig) { sig = s; Changed?.Invoke(); }
     }
+    /// <summary>Whether a window from the list has moved, closed or been minimised since. Takes a tiny part of the time a new list takes.</summary>
+    public static bool Stale()
+    {
+        foreach (var w in All) { if (!Native.IsWindowVisible(w.H) || Native.IsIconic(w.H) != w.Min) return true; if (!w.Min && Native.DwmGetFrame(w.H, 9, out var r, 16) == 0 && !r.Equals(w.Frame)) return true; } return false;
+    }
     static bool Hit(RECT a, RECT b) => a.L < b.R && a.R > b.L && a.T < b.B && a.B > b.T;
     static bool Named(string? exe, params string[] names) => exe != null && names.Any(n => exe.EndsWith("\\" + n + ".exe", StringComparison.OrdinalIgnoreCase));
     /// <summary>Panels of Windows itself: Start, search, emoji and clipboard, notifications. Some are as large as the screen, and none is an app.</summary>
