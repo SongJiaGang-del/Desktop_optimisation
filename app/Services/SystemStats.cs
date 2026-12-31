@@ -13,7 +13,7 @@ public static class SystemStats
     public static readonly Metric Cpu = new(), Gpu = new(), Mem = new();
     public static double Down, Up; public static readonly double[] Net = new double[50];
     public static int Battery = -1; public static bool OnAc = true, Online = true, HasGpu;
-    /// <summary>The programs that use the most memory. A new list each time it is read.</summary>
+    /// <summary>The programs that use the most memory, counted as in the Task Manager. A new list each time it is read.</summary>
     public static List<(string name, string? exe, double mb)> Top = []; public static bool WantTop;
     /// <summary>Set after a program was closed: the list is read again at once.</summary>
     public static volatile bool Again;
@@ -61,8 +61,8 @@ public static class SystemStats
         if (WantTop && (n % 5 == 0 || Top.Count == 0 || Again))
         {
             Again = false; var g = new Dictionary<string, (double mb, List<uint> ids)>();
-            foreach (var pr in Process.GetProcesses()) { using (pr) try { var mb = pr.WorkingSet64 / 1048576.0; var o = g.TryGetValue(pr.ProcessName, out var x) ? x : (mb: 0, ids: []); o.ids.Add((uint)pr.Id); g[pr.ProcessName] = (o.mb + mb, o.ids); } catch { } }
-            Top = g.Where(x => x.Key is not ("Memory Compression" or "svchost" or "System" or "Secure System" or "Registry" or "Idle")).OrderByDescending(x => x.Value.mb).Take(32).Select(x => (x.Key == "MsMpEng" ? "Microsoft Defender" : x.Key, Where(x.Key, x.Value.ids), x.Value.mb)).ToList();
+            foreach (var (name, pid, mem) in Native.Processes()) { var o = g.TryGetValue(name, out var x) ? x : (mb: 0, ids: []); o.ids.Add(pid); g[name] = (o.mb + mem / 1048576.0, o.ids); }
+            if (g.Count > 0) Top = g.Where(x => x.Key is not ("Memory Compression" or "svchost" or "System" or "Secure System" or "Registry" or "Idle")).OrderByDescending(x => x.Value.mb).Take(32).Select(x => (x.Key == "MsMpEng" ? "Microsoft Defender" : x.Key, Where(x.Key, x.Value.ids), x.Value.mb)).ToList();
         }
         n++;
     }

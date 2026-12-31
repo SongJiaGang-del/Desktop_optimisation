@@ -2,7 +2,7 @@
 
 Windows 11 桌面美化程序。用顶栏、Dock 和桌面组件替换任务栏和桌面图标，外观是会折射背景的通透玻璃。不修改系统文件，可以一键还原。
 
-当前版本 0.10.0，[下载安装包](https://github.com/SongJiaGang-del/Desktop_optimisation/releases/latest)。
+当前版本 0.10.1，[下载安装包](https://github.com/SongJiaGang-del/Desktop_optimisation/releases/latest)。
 
 ## 功能
 
