@@ -45,15 +45,19 @@ public static class Kit
         t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5, 0, d) { EasingFunction = ease }); e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, d) { EasingFunction = ease });
     }
     // ---- Smooth scrolling of a ScrollViewer ----
-    static readonly DependencyProperty At = DependencyProperty.RegisterAttached("At", typeof(double), typeof(Kit), new PropertyMetadata(0.0, (o, e) => ((ScrollViewer)o).ScrollToVerticalOffset((double)e.NewValue))), Goal = DependencyProperty.RegisterAttached("Goal", typeof(double), typeof(Kit), new PropertyMetadata(-1.0));
+    static readonly DependencyProperty At = DependencyProperty.RegisterAttached("At", typeof(double), typeof(Kit), new PropertyMetadata(0.0, (o, e) => ((ScrollViewer)o).ScrollToVerticalOffset((double)e.NewValue))), Goal = DependencyProperty.RegisterAttached("Goal", typeof(double), typeof(Kit), new PropertyMetadata(-1.0)), Run = DependencyProperty.RegisterAttached("Run", typeof(object), typeof(Kit));
     static readonly CubicEase Out = new() { EasingMode = EasingMode.EaseOut };
     /// <summary>The wheel moves the list with a short glide. Several notches in a row add up.</summary>
-    public static void Glide(ScrollViewer s) => s.PreviewMouseWheel += (_, e) => { e.Handled = true; double goal = (double)s.GetValue(Goal); Move(s, (goal < 0 ? s.VerticalOffset : goal) - e.Delta * .8, 220); };
+    public static void Glide(ScrollViewer s) => s.PreviewMouseWheel += (_, e) => { e.Handled = true; Move(s, Heading(s) - e.Delta * .8, 220); };
+    /// <summary>Where the list is, or where it is gliding to.</summary>
+    public static double Heading(ScrollViewer s) => (double)s.GetValue(Goal) is >= 0 and var goal ? goal : s.VerticalOffset;
     static void Move(ScrollViewer s, double to, int ms)
     {
-        to = Math.Clamp(to, 0, s.ScrollableHeight); s.SetValue(Goal, to); var a = new DoubleAnimation(s.VerticalOffset, to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = Out, FillBehavior = FillBehavior.Stop }; a.Completed += (_, _) => { if ((double)s.GetValue(Goal) == to) { s.SetValue(Goal, -1.0); s.ScrollToVerticalOffset(to); } }; s.BeginAnimation(At, a);
+        // It holds its last value: falling back to 0 would send the list to the top. A glide that was replaced ends as well, and at the end of
+        // the list it had the same goal as the next one, so only the glide itself tells which one has ended.
+        to = Math.Clamp(to, 0, s.ScrollableHeight); s.SetValue(Goal, to); var a = new DoubleAnimation(s.VerticalOffset, to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = Out }; var run = new object(); s.SetValue(Run, run); a.Completed += (_, _) => { if (s.GetValue(Run) == run) s.SetValue(Goal, -1.0); }; s.BeginAnimation(At, a);
     }
-    public static void Jump(ScrollViewer s, double to) { s.BeginAnimation(At, null); s.SetValue(Goal, -1.0); s.UpdateLayout(); s.ScrollToVerticalOffset(to); }
+    public static void Jump(ScrollViewer s, double to) { s.BeginAnimation(At, null); s.SetValue(Run, null); s.SetValue(Goal, -1.0); s.UpdateLayout(); s.ScrollToVerticalOffset(to); }
     /// <summary>Scrolls just far enough to show this element of the list.</summary>
     public static void Show(ScrollViewer s, FrameworkElement e)
     {

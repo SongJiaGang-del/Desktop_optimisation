@@ -22,13 +22,15 @@ public sealed class SearchWindow : SceneWindow
         Scene.Deep = true; var f = Input.Make(t, "搜索应用和文件，或输入算式、模式名", 21, out box); var esc = new Border { CornerRadius = new CornerRadius(7), Background = t.Fill, Padding = new Thickness(8, 3, 8, 3), Child = end = Kit.Text("Esc", 12, t.Ink2), VerticalAlignment = VerticalAlignment.Center }; esc.MouseLeftButtonUp += (_, _) => Dismiss(); ask = (TextBlock)f.Children[0];
         scroll = new ScrollViewer { Content = list, MaxHeight = 474, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false }; Kit.Glide(scroll);
         p = Scene.Add(30, Kit.Stack(Kit.Row("a*a", Kit.Icon("search", 25, t.Ink), f.M(13, 0, 13), esc).M(8, 2, 8, 14), bar, scroll).M(18, 18, 18, 18), .30); ((FrameworkElement)p.Body!).Width = Wd - 36; p.Origin = new Point(Wd / 2 + 40, Head - 14);
-        box.TextChanged += (_, _) => { if (quiet) return; files = []; sel = 0; Fill(); wait.Stop(); wait.Start(); }; wait.Tick += (_, _) => { wait.Stop(); FindFiles(); }; PreviewKeyDown += Keys; Deactivated += (_, _) => { if (!Dev.On) Dismiss(); }; Apps.Loaded += Again;
+        box.TextChanged += (_, _) => { if (quiet) return; files = []; sel = 0; Fill(); To(0); wait.Stop(); wait.Start(); }; wait.Tick += (_, _) => { wait.Stop(); FindFiles(); }; PreviewKeyDown += Keys; Deactivated += (_, _) => { if (!Dev.On) Dismiss(); }; Apps.Loaded += Again;
         tap.Tick += (_, _) => { tap.Stop(); Go(tapped!); }; later.Tick += (_, _) => { later.Stop(); building = false; Build(6); }; MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) Back(); };
     }
     public bool Desk { get; private set; }
     /// <param name="zone">Choose for this large folder instead of opening things.</param>
     public void Open(bool desk, Zone? zone = null) { Desk = desk; into = zone; trail.Clear(); inside = null; reading++; tapped = null; scroll.MaxHeight = zone == null ? 474 : 430; ask.Text = zone == null ? "搜索应用和文件，或输入算式、模式名" : $"搜索，点一下放进「{zone.Name}」，再点取出"; end.Text = zone == null ? "Esc" : "完成"; quiet = true; box.Text = ""; quiet = false; files = []; sel = 0; Fill(); To(0); Rise(); box.Focus(); }
-    bool quiet; void Again() { if (Up) Fill(); }
+    bool quiet; void Again() { if (Up) Refill(); }
+    /// <summary>The same list with news in it. Whoever is scrolling through it stays where they are.</summary>
+    void Refill() { double at = Kit.Heading(scroll); Fill(); To(at); }
     /// <summary>Takes the old entries apart now, not when the window is wanted again.</summary>
     void Empty() => Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () => { if (Up) return; todo.Clear(); list.Content = null; scroll.UpdateLayout(); });
     /// <summary>A first opening without anybody seeing it: loads fonts and icons.</summary>
@@ -42,7 +44,7 @@ public sealed class SearchWindow : SceneWindow
     {
         var q = box.Text.Trim(); if (q.Length < 2 || trail.Count > 0) return; int my = ++turn; if (!Everything.Available) { if (Everything.Wake() && retry++ < 12) { wait.Interval = TimeSpan.FromMilliseconds(350); wait.Start(); } return; } retry = 0; wait.Interval = TimeSpan.FromMilliseconds(70);
         // Without "path:" or a backslash Everything compares only the name of the file, not the folders it is in.
-        Everything.Query(App.Hub, q + " !path:$Recycle.Bin !\\Windows\\ !\\node_modules\\", 40, r => { if (my != turn || !Up) return; files = r.Where(x => !Apps.Desk.Any(d => d.Target.Equals(x.path, StringComparison.OrdinalIgnoreCase))).OrderBy(x => Rank(x.path, q)).Take(5).Select(x => new Hit(Path.GetFileName(x.path.TrimEnd('\\')) is { Length: > 0 } n ? n : x.path, x.folder ? "文件夹" : "文件", () => Apps.Open(x.path), null, x.folder ? "files" : "doc", Path.GetDirectoryName(x.path), x.path)).ToList(); Fill(); });
+        Everything.Query(App.Hub, q + " !path:$Recycle.Bin !\\Windows\\ !\\node_modules\\", 40, r => { if (my != turn || !Up) return; files = r.Where(x => !Apps.Desk.Any(d => d.Target.Equals(x.path, StringComparison.OrdinalIgnoreCase))).OrderBy(x => Rank(x.path, q)).Take(5).Select(x => new Hit(Path.GetFileName(x.path.TrimEnd('\\')) is { Length: > 0 } n ? n : x.path, x.folder ? "文件夹" : "文件", () => Apps.Open(x.path), null, x.folder ? "files" : "doc", Path.GetDirectoryName(x.path), x.path)).ToList(); Refill(); });
     }
     static int Rank(string p, string q) { var n = Path.GetFileNameWithoutExtension(p); return (n.Equals(q, StringComparison.OrdinalIgnoreCase) ? 0 : n.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 40 : 90) + Math.Min(p.Count(c => c == '\\') * 3, 40) + (p.Contains("AppData", StringComparison.OrdinalIgnoreCase) ? 60 : 0); }
     static int Score(AppEntry a, string s) => a.Name.StartsWith(s, StringComparison.OrdinalIgnoreCase) ? 4 : a.Initials.StartsWith(s) ? 3 : a.Name.Contains(s, StringComparison.OrdinalIgnoreCase) ? 2 : a.Exe != null && Path.GetFileNameWithoutExtension(a.Exe).StartsWith(s, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
