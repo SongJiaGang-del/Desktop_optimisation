@@ -176,7 +176,7 @@ public sealed class MenuWindow : SceneWindow
 public sealed class ToastWindow : SceneWindow
 {
     readonly TextBlock text; readonly Panel p; readonly DispatcherTimer t = new() { Interval = TimeSpan.FromSeconds(2.6) };
-    public ToastWindow(Monitor m, Theme th) : base(m, th, Region(m, m.Width / 2 - 260, m.Height - Math.Max(190, Dock.Room("bottom") + 100), 520, 76))
+    public ToastWindow(Monitor m, Theme th) : base(m, th, Region(m, m.Width / 2 - 260, m.Height - Math.Max(190, Dock.Room("bottom", m) + 100), 520, 76))
     {
         IsHitTestVisible = false; text = Kit.Text("", 14, th.Ink, Kit.Mid); p = Scene.Add(18, new Border { Child = text, Padding = new Thickness(20, 9, 20, 10) }, .34); t.Tick += (_, _) => { t.Stop(); p.Leave(260, 40); Scene.Wake(); };
     }

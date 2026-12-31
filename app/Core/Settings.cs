@@ -7,15 +7,17 @@ using System.Windows.Threading;
 namespace Droplet;
 
 public sealed class ModeState { public int Detail { get; set; } public Dictionary<string, bool> On { get; set; } = []; }
-public sealed class Place { public bool Right { get; set; } public int Order { get; set; } }
+/// <summary>Where a widget is: on which side, and which one from the top.</summary>
+public sealed class Place { public bool Right { get; set; } public int Order { get; set; } public string? Screen { get; set; } }   // Screen: see Monitor.Id; none is the main one
 public sealed class City { public string Name { get; set; } = ""; public double Lat { get; set; } public double Lon { get; set; } }
 public class Pin { public string Name { get; set; } = ""; public string Target { get; set; } = ""; public string? Exe { get; set; } public string? Aumid { get; set; } }
 /// <summary>An entry in a large folder, and where the user put it (from the top left of the icon area).</summary>
 public sealed class ZoneItem : Pin { public double X { get; set; } public double Y { get; set; } public double? HomeX { get; set; } public double? HomeY { get; set; } }   // Home: see Zone.HomeW
-/// <summary>A large folder on the desktop. Position and size are in the units of the main monitor.</summary>
+/// <summary>A large folder on the desktop. Position and size are in the units of the monitor it is on.</summary>
 public sealed class Zone
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8]; public string Name { get; set; } = ""; public double X { get; set; } public double Y { get; set; } public double W { get; set; } = Zones.NewW; public double H { get; set; } = Zones.NewH; public List<ZoneItem> Items { get; set; } = [];
+    public string? Screen { get; set; }              // see Monitor.Id; none is the main one
     /// <summary>Width of the icon area when the user last arranged the icons, whose places then are in HomeX and HomeY. Any other width is laid out from there.</summary>
     public double? HomeW { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string Key => "zone:" + Id;   // its switch in ModeState.On; shown unless switched off
@@ -65,6 +67,8 @@ public sealed class Settings
     public bool HideTaskbar { get; set; } = true;
     public bool HideIcons { get; set; } = true;
     public string Hotkey { get; set; } = "Alt+Space";
+    public bool Alerts { get; set; } = true;         // apps with a new message hop in the Dock and beside the window name
+    public List<string> Muted { get; set; } = [];    // the targets of apps that may not do that
     public bool Welcomed { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore] public ModeState Now => Modes[Mode];

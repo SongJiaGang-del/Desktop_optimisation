@@ -15,7 +15,9 @@ public sealed class App : Application
     public static bool Full => Store.S.Perf == "fx" || (Store.S.Perf == "auto" && SystemStats.OnAc);
     /// <summary>Nothing of ours can be seen: locked, or full-screen everywhere.</summary>
     public static bool Resting { get; private set; }
+    /// <summary>The desktop layer of the main monitor. The others only have one while there is something on it.</summary>
     public static DesktopLayer? Desk { get; private set; }
+    static readonly Dictionary<nint, DesktopLayer> sides = []; static IEnumerable<DesktopLayer> Layers => Desk == null ? [] : [Desk, .. sides.Values];
     static readonly List<TopBar> bars = []; static readonly List<Dock> docks = []; static SearchWindow? search; static SettingsWindow? settings; static ToastWindow? toast;
     static HwndSource hub = null!; static uint shellMsg, taskbarMsg; static bool locked, quitting, gfxPending;
     readonly DispatcherTimer pulse = new(DispatcherPriority.Background), rebuild = new(), refresh = new(), warm = new(DispatcherPriority.ApplicationIdle), tidy = new(DispatcherPriority.ApplicationIdle), eye = new(DispatcherPriority.Background); int beats; static bool spare;
@@ -54,7 +56,7 @@ public sealed class App : Application
         Mons = Native.Monitors(); foreach (var m in Mons) if (!Themes.ContainsKey(m.Device)) Themes[m.Device] = new Theme();
         Wall?.Dispose(); Wall = new Wallpaper(Mons, Themes); Wall.Start(); if (!Wall.Wait(800)) Wall.UseStill(); Dev.Mark("wallpaper");
         foreach (var m in Mons) Themes[m.Device].Apply();
-        var main = Mons[0]; Desk = new DesktopLayer(main, Themes[main.Device]); Desk.Show(); Dev.Mark("desktop layer");
+        var main = Mons[0]; Desk = new DesktopLayer(main, Themes[main.Device]); Desk.Show(); Sides(); Dev.Mark("desktop layer");
         foreach (var m in Mons) { var b = new TopBar(m, Over(m)); bars.Add(b); b.Show(); Dev.Mark("bar " + m.Device); }
         PlaceDock(); Watch();
     }
@@ -64,11 +66,29 @@ public sealed class App : Application
     public static double? Light(Monitor m, RECT r) => Real && screens.TryGetValue(m.Handle, out var v) && v is { Running: true, Known: true } ? v.Light(r) : null;
     static void Teardown()
     {
-        foreach (var v in screens.Values) v.Dispose(); screens.Clear();         search?.Close(); settings?.Close(); toast?.Close(); search = null; settings = null; toast = null; foreach (var b in bars) b.Close(); bars.Clear(); foreach (var k in docks) k.Close(); docks.Clear(); Desk?.Close(); Desk = null; Themes.Clear();   // old windows listen to old themes; dropping both lets them be freed
+        foreach (var v in screens.Values) v.Dispose(); screens.Clear();         search?.Close(); settings?.Close(); toast?.Close(); search = null; settings = null; toast = null; foreach (var b in bars) b.Close(); bars.Clear(); foreach (var k in docks) k.Close(); docks.Clear(); foreach (var d in sides.Values) d.Close(); sides.Clear(); Desk?.Close(); Desk = null; Themes.Clear();   // old windows listen to old themes; dropping both lets them be freed
     }
     static void Rebuild() { if (quitting) return; try { Teardown(); if (gfxPending) { gfxPending = false; Gfx.Init(); } Build(); Shell.Apply(); Current.Dispatcher.BeginInvoke(() => { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); Gfx.Ctx.Flush(); }, DispatcherPriority.ApplicationIdle); } catch (Exception e) { Log.Write("rebuild", e); Later(Me.rebuild); } }
     public static void GraphicsFailed() { if (gfxPending) return; gfxPending = true; Later(Me.rebuild); }
-    static void Relayout() { Desk?.Arrange(); foreach (var b in bars) b.Arrange(); DockResized(); }
+    static void Relayout() { Sides(); foreach (var d in Layers.ToList()) d.Arrange(); foreach (var b in bars) b.Arrange(); DockResized(); }
+
+    // ---- What is on which screen ----
+    /// <summary>The monitor something was put on. While that one is not there, it is shown on the main one.</summary>
+    public static Monitor Home(string? screen) => Mons.FirstOrDefault(m => m.Id == screen) ?? Mons[0];
+    /// <summary>How the settings remember a monitor.</summary>
+    public static string? Mark(Monitor m) => m.Primary ? null : m.Id;
+    static string Called(Monitor m) => m.Primary ? "主屏" : Mons.Count == 2 ? "副屏" : $"副屏 {Mons.IndexOf(m)}";
+    /// <summary>Menu entries that send something from this monitor to another one.</summary>
+    public static IEnumerable<(string, string, Action)> Moves(Monitor from, Action<string?> put) => Mons.Where(m => m != from).Select(m => ("window", $"移到{Called(m)}", (Action)(() => { put(Mark(m)); Store.Touch(); })));
+    /// <summary>The desktop layer of this monitor, made if there is none yet.</summary>
+    public static DesktopLayer Layer(Monitor m) { if (m.Primary) return Desk!; if (!sides.TryGetValue(m.Handle, out var d)) { var t = Stopwatch.GetTimestamp(); sides[m.Handle] = d = new DesktopLayer(m, Themes[m.Device]); d.Show(); Dev.Mark($"layer for {m.Device} in {Stopwatch.GetElapsedTime(t).TotalMilliseconds:F0} ms"); } return d; }
+    public static ZoneBoard? Board(Monitor m) => m.Primary ? Desk?.Zones : sides.GetValueOrDefault(m.Handle)?.Zones;
+    static bool Used(Monitor m) => Store.S.Places.Values.Any(p => Home(p.Screen) == m) || Store.S.Zones.Any(z => Home(z.Screen) == m);
+    static void Sides() { foreach (var m in Mons) if (!m.Primary && Used(m)) Layer(m); }
+    /// <summary>Closes the layers that have become empty, once their glass is gone.</summary>
+    static void Clear() { if (Haul.Now != null) return; foreach (var (h, d) in sides.ToList()) if (!Used(d.Mon) && !d.Scene.Awake) { sides.Remove(h); d.Close(); spare = true; Tidy(); } }
+    /// <summary>The monitor under the pointer, and where on it, in its own units. Null between monitors.</summary>
+    public static (Monitor on, Point at)? Pointer() { Native.GetCursorPos(out var p); return Mons.FirstOrDefault(m => p.X >= m.Bounds.L && p.X < m.Bounds.R && p.Y >= m.Bounds.T && p.Y < m.Bounds.B) is { } m ? (m, new Point((p.X - m.Bounds.L) / m.Scale, (p.Y - m.Bounds.T) / m.Scale)) : null; }
     public static new void Exit()
     {
         if (quitting) return; quitting = true; Store.Flush(); Tray.Hide(); try { Teardown(); } catch (Exception e) { Log.Write("close", e); }
@@ -89,7 +109,7 @@ public sealed class App : Application
     /// <summary>Captures what is needed right now, as often as wanted.</summary>
     static void Watch()
     {
-        if (Wall == null) return; double every = 1000.0 / Math.Clamp(Store.S.Rate, 5, 120); Wall.Every = !Full ? 2000 : Desk?.Scene.Paused == true ? 1000 : every;
+        if (Wall == null) return; double every = 1000.0 / Math.Clamp(Store.S.Rate, 5, 120); Wall.Every = !Full ? 2000 : Desk != null && Layers.All(d => d.Scene.Paused) ? 1000 : every;
         if (shown != Real) { shown = Real; foreach (var w in Current.Windows.OfType<SceneWindow>()) w.Veil(); if (!Real) { Loop.Below(null); if (screens.Count > 0) { foreach (var v in screens.Values) v.Dispose(); screens.Clear(); Loop.RedrawAll(); spare = true; Tidy(); } } }
         foreach (var b in bars) b.Scene.Slow = WinList.Covered(b.Mon); foreach (var k in docks) k.Scene.Slow = WinList.Covered(k.Mon);
         foreach (var m in Mons)
@@ -104,7 +124,7 @@ public sealed class App : Application
     void Use(bool rest)
     {
         if (Wall == null || rest) { unused = false; since = 0; return; }
-        if (Desk?.Scene.Paused != true || Loop.Shown(Wall.Pic)) { since = 0; if (unused) { unused = false; Wall.Start(); } } else if (since == 0) since = Environment.TickCount64; else if (!unused && Wall is { Running: true, Pic.Current: true } && Environment.TickCount64 - since > 10_000) { unused = true; Wall.Stop(); spare = true; Tidy(); }
+        if (Desk == null || Layers.Any(d => !d.Scene.Paused) || Loop.Shown(Wall.Pic)) { since = 0; if (unused) { unused = false; Wall.Start(); } } else if (since == 0) since = Environment.TickCount64; else if (!unused && Wall is { Running: true, Pic.Current: true } && Environment.TickCount64 - since > 10_000) { unused = true; Wall.Stop(); spare = true; Tidy(); }
     }
     nint front; RECT frame; long looked; int quiet;
     /// <summary>
@@ -124,13 +144,13 @@ public sealed class App : Application
             if (look || Environment.TickCount64 - looked > 900 || WinList.Stale()) { looked = Environment.TickCount64; WinList.Update(); Native.SHQueryUserNotificationState(out quiet); } bool all = true; int q = quiet;
             foreach (var b in bars) { bool f = q is 3 or 4 && b.Mon.Primary || WinList.FullScreen(b.Mon); b.Conceal(f); all &= f; foreach (var k in docks) if (k.Mon == b.Mon) k.Conceal(f); }
             bool rest = locked || all; if (rest != Resting) { Resting = rest; if (rest) Wall?.Stop(); else { Wall?.Start(); Loop.RedrawAll(); } } else if (!rest && !unused && Wall is { Running: false } && beats % 10 == 0) Wall.Start();
-            Desk?.SetPaused(!Dev.On && (rest || WinList.Covered(Desk.Mon))); Watch(); DockLook(); Loop.Pay(); Use(rest); Shell.Keep(); search?.Check(); if (beats % 2 == 0) { foreach (var b in bars) b.Verify(); foreach (var k in docks) k.Verify(); } if (beats++ % 10 == 0) Weather.Pulse();
+            foreach (var d in Layers) d.SetPaused(!Dev.On && (rest || WinList.Covered(d.Mon))); Clear(); Watch(); Alerts.Look(); DockLook(); Loop.Pay(); Use(rest); Shell.Keep(); search?.Check(); if (beats % 2 == 0) { foreach (var b in bars) b.Verify(); foreach (var k in docks) k.Verify(); } if (beats++ % 10 == 0) Weather.Pulse();
         }
         catch (Exception e) { Log.Write("pulse", e); }
     }
     nint Proc(nint h, int msg, nint w, nint l, ref bool handled)
     {
-        if (msg == shellMsg) Later(refresh);
+        if (msg == shellMsg) { if ((int)w == 0x8006) Alerts.Raise(l); else Later(refresh); }   // a window flashes; or windows came, went or changed
         else if (msg == taskbarMsg) { Shell.ExplorerRestarted(); Tray.Show(); Later(rebuild); }
         else if (msg == Tray.Message) { handled = true; Tray.On((int)(l & 0xFFFF)); }
         else if (msg == 0x312) { handled = true; Hot((int)w); }
@@ -165,8 +185,10 @@ public sealed class App : Application
     }
     static SearchWindow Finder(Monitor m) { if (search != null && search.Mon != m) { search.Close(); search = null; } return search ??= new SearchWindow(m, Over(m)); }
     /// <summary>The search window as a picker: what is chosen goes into the large folder, and choosing it again takes it out.</summary>
-    public static void PickFor(Zone z) { if (search is { Up: true }) search.Dismiss(); Finder(Mons[0]).Open(true, z); }
+    public static void PickFor(Zone z) { if (search is { Up: true }) search.Dismiss(); Finder(Home(z.Screen)).Open(true, z); }
     internal static string DevState() => $"hotkey ok {HotkeyOk}; tray {Tray.Shown}; resting {Resting}; wallpaper ({Wall?.DevState}, still {Wall?.Still}); real {Real} {string.Join(" ", screens.Values.Select(v => $"({v.DevState})"))}; desktop paused {Desk?.Scene.Paused}; bars hidden {string.Join(",", bars.Select(b => b.Concealed))}; docks hidden {string.Join(",", docks.Select(k => k.Concealed))}; windows {Current.Windows.Count}";
+    internal static string DevLayers() => string.Join("\n", Layers.Select(d => $"screen {Mons.IndexOf(d.Mon)} {d.DevList()}"));
+    internal static string DevAlerts(string v) { if (Alerts.Waiting.FirstOrDefault() is { } a) { if (v == "drop") Alerts.Drop(a); if (v == "mute") Alerts.Mute(a); } return $"waiting [{string.Join(", ", Alerts.Waiting.Select(x => x.Name))}]; {bars[0].DevCalls(v)}; {string.Join("; ", docks.Select(k => k.DevCalls()))}; muted {Store.S.Muted.Count}"; }
     internal static string DevDock() => string.Join("\n", docks.Select(k => k.DevList()));
     internal static void DevPress(string v) => bars[0].DevPress(v);
     internal static string DevBar() => bars[0].DevMid() + $", slim {Store.S.Slim}, keeps dock {Store.S.SlimDock}, menus {Current.Windows.OfType<MenuWindow>().Count(w => w.Up)}";
@@ -188,11 +210,11 @@ public sealed class App : Application
     /// <summary>Builds the Docks for the chosen side: one for the main monitor, and one for each of the others if wanted.</summary>
     public static void PlaceDock()
     {
-        foreach (var k in docks) k.Close(); docks.Clear(); foreach (var m in Mons) if (m.Primary || Store.S.DockAll) { var k = new Dock(m, Over(m)); docks.Add(k); k.Show(); } foreach (var b in bars) b.Raise(); DockMoved();
+        foreach (var k in docks) k.Close(); docks.Clear(); foreach (var m in Mons) if (m.Primary || Store.S.DockAll) { var k = new Dock(m, Over(m)); docks.Add(k); k.Show(); } Dock.Only(docks); foreach (var b in bars) b.Raise(); DockMoved();
     }
     static void DockLook() { foreach (var k in docks) k.Look(); }
     /// <summary>The Dock takes up a different part of the screen now; the desktop makes room.</summary>
-    public static void DockMoved() { Desk?.Arrange(); toast?.Close(); toast = null; }
+    public static void DockMoved() { foreach (var d in Layers.ToList()) d.Arrange(); toast?.Close(); toast = null; }
     public static void DockChanged() { foreach (var k in docks) k.Rebuild(); }
     public static void DockResized() { foreach (var k in docks) k.Resize(); }
 }

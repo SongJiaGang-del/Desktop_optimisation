@@ -103,6 +103,9 @@ public static unsafe class Native
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct MONITORINFOEX { public int Size; public RECT Mon, Work; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(nint m, ref MONITORINFOEX i);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DISPLAYDEVICE { public int Size; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string? device, uint n, ref DISPLAYDEVICE d, uint flags);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(nint m, int t, out uint x, out uint y);
     [DllImport("user32.dll")] public static extern nint MonitorFromWindow(nint h, uint f);
 
@@ -116,7 +119,7 @@ public static unsafe class Native
             var i = new MONITORINFOEX { Size = Marshal.SizeOf<MONITORINFOEX>() };
             GetMonitorInfo(m, ref i);
             uint dpi = 96; try { _ = GetDpiForMonitor(m, 0, out dpi, out _); } catch { }
-            list.Add(new Monitor(m, i.Mon, dpi / 96.0, (i.Flags & 1) != 0, i.Device));
+            var d = new DISPLAYDEVICE { Size = Marshal.SizeOf<DISPLAYDEVICE>() }; list.Add(new Monitor(m, i.Mon, dpi / 96.0, (i.Flags & 1) != 0, i.Device, EnumDisplayDevices(i.Device, 0, ref d, 1) && d.Id != "" ? d.Id : i.Device));
             return true;
         }, 0);
         return list.OrderByDescending(m => m.Primary).ToList();
@@ -232,7 +235,9 @@ public static unsafe class Native
     }
 }
 
-public sealed record Monitor(nint Handle, RECT Bounds, double Scale, bool Primary, string Device)
+/// <param name="Device">Its name for now. Windows may give the same monitor another one tomorrow.</param>
+/// <param name="Id">Stays the same as long as the monitor is plugged in at the same place.</param>
+public sealed record Monitor(nint Handle, RECT Bounds, double Scale, bool Primary, string Device, string Id)
 {
     public double Width => Bounds.W / Scale;
     public double Height => Bounds.H / Scale;

@@ -16,7 +16,7 @@
     <ApplicationIcon>Droplet.ico</ApplicationIcon>
     <AssemblyTitle>水滴桌面</AssemblyTitle>
     <Product>水滴桌面</Product>
-    <Version>0.9.1</Version>
+    <Version>0.10.0</Version>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <TieredPGO>true</TieredPGO>
     <PublishReadyToRun>true</PublishReadyToRun>

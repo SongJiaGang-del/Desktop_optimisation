@@ -7,18 +7,18 @@ using System.Windows.Threading;
 
 namespace Droplet;
 
-/// <summary>Three glass capsules: current window, mode and detail, machine status. Other monitors get a short version.</summary>
+/// <summary>Three glass capsules: current window, mode and detail, machine status. A fourth one comes up beside the first while apps have a new message. Other monitors get a short version.</summary>
 public sealed class TopBar : SceneWindow
 {
     public const double Reserve = 48; const double Y = 7, Ht = 36;
-    readonly Panel left, right; readonly Panel? mid; readonly Tile icon = new(20); readonly TextBlock title, cpu, down, date, time, batt; readonly Border battFill; readonly Icon wifi, speaker; readonly TextBlock loud; readonly Btn volume; readonly DispatcherTimer quiet = new() { Interval = TimeSpan.FromSeconds(1.4) }; int heard = -1, wheel; AppBar? bar;
+    readonly Panel left, right; readonly Panel? mid, note; readonly StackPanel calls = Kit.Line(); readonly Tile icon = new(20); readonly TextBlock title, cpu, down, date, time, batt; readonly Border battFill; readonly Icon wifi, speaker; readonly TextBlock loud; readonly Btn volume; readonly DispatcherTimer quiet = new() { Interval = TimeSpan.FromSeconds(1.4) }; int heard = -1, wheel; AppBar? bar;
     TextBlock word = null!, modeName = null!; Icon modeIcon = null!; StackPanel drops = null!, full = null!; FrameworkElement mini = null!; Switch keep = null!; FrameworkElement amount = null!, docked = null!, lifted = null!; GlassSlider lift = null!; TextBlock height = null!, fromWhere = null!; readonly HashSet<FrameworkElement> extras = []; GlassSlider dial = null!; Segment modes = null!; bool open; readonly DispatcherTimer hover = new(); DateTime clock;
 
     public TopBar(Monitor m, Theme t) : base(m, t, Region(m, 0, 0, m.Width, m.Primary ? 190 : 66))
     {
         title = Kit.Text("桌面", 14, t.Ink, Kit.Mid); title.MaxWidth = 260;
         var name = new Btn(t, Kit.Line(icon, title.M(9)), ListWindows) { Height = 28, Padding = new Thickness(7, 0, 8, 0), Radius = 14 }.Name("打开的窗口"); Scene.Shadow = false;
-        var menu = new Btn(t, Kit.Icon("drop", 20, t.Ink), () => App.MainMenu(false, Under(left!))) { Width = 32, Height = 28, Radius = 14 }.Name("水滴菜单：设置、退出", true); left = Scene.Add(18, Cap(m.Primary ? Kit.Line(menu, name) : name, m.Primary ? 5 : 8), .06); if (m.Primary) Extra(left, 0, menu);
+        var menu = new Btn(t, Kit.Icon("drop", 20, t.Ink), () => App.MainMenu(false, Under(left!))) { Width = 32, Height = 28, Radius = 14 }.Name("水滴菜单：设置、退出", true); left = Scene.Add(18, Cap(m.Primary ? Kit.Line(menu, name) : name, m.Primary ? 5 : 8), .06); if (m.Primary) { Extra(left, 0, menu); note = Scene.Add(18, Cap(calls, 5), .06); Alerts.Changed += Called; }
         cpu = Num("", 34); down = Num("", 66); time = Num("", double.NaN); date = Num("", double.NaN); Rows(time, 16, 17); Rows(date, 11, 12.5); batt = Num("", double.NaN); battFill = new Border { CornerRadius = new CornerRadius(1.5), Background = t.Ink, HorizontalAlignment = HorizontalAlignment.Left }; wifi = Kit.Icon("wifi", 20, t.Ink);
         var body = new Border { BorderBrush = t.Ink, BorderThickness = new Thickness(1.4), CornerRadius = new CornerRadius(4), Padding = new Thickness(1.4), Width = 24, Height = 12, Child = battFill, VerticalAlignment = VerticalAlignment.Center };
         var row = Kit.Line(); right = Scene.Add(18, Cap(row, 9), .06); void At(int lv, FrameworkElement e) => row.Children.Add(lv > 0 ? right.At(lv, e) : e);
@@ -33,8 +33,24 @@ public sealed class TopBar : SceneWindow
         var bt = new Btn(t, Kit.Line(body, right.At(30, batt.M(6))), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }.Name("电池", true); if (SystemStats.Battery >= 0) At(0, bt);
         if (m.Primary) Only(0, Small("gear", "设置", () => App.ShowSettings(null, true))); var when = new Btn(t, Kit.Stack(time, date), () => Native.Chord(0x5B, 0x4E)) { Height = 32, Padding = new Thickness(7, 0, 7, 0) }.Name("日历和通知\n右键选择时间的显示方式", true); At(0, when); when.MouseRightButtonUp += (_, e) => { e.Handled = true; TimeMenu(when); };
         if (m.Primary) { mid = Scene.Add(18, BuildMid(), .06); var h = mid.Host!; h.MouseEnter += (_, _) => Expect(true, 90); h.MouseRightButtonUp += (_, e) => { e.Handled = true; DockMenu(); }; h.MouseLeave += (_, e) => { if (!dial.IsMouseCaptured && !lift.IsMouseCaptured) Expect(false, 420); }; h.MouseWheel += (_, e) => { if (!Store.S.Slim) App.SetDetail(Store.S.Now.Detail + Math.Sign(e.Delta) * 4); }; hover.Tick += (_, _) => { hover.Stop(); if (open != want) { open = want; Kit.Fade(full, open ? 1 : 0, 200); Kit.Fade(mini, open ? 0 : 1, 160); full.IsHitTestVisible = open; mini.IsHitTestVisible = !open; Arrange(); } }; }
-        MouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; if (m.Primary) Scene.Extra = _ => { if (App.Desk is { } k) { k.Shade("left", left, 0, 0); k.Shade("right", right, 0, 0); k.Shade("mid", mid!, 0, 0); } return 0; };
+        MouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; if (m.Primary) Scene.Extra = _ => { if (App.Desk is { } k) { k.Shade("left", left, 0, 0); k.Shade("right", right, 0, 0); k.Shade("mid", mid!, 0, 0); k.Shade("note", note!, 0, 0); } return 0; };
         WinList.Changed += Caption; SystemStats.Tick += Tick; Apps.Loaded += Caption; Sound.Changed += Hear; Caption(); Tick(); Hear(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
+    }
+    /// <summary>One hopping icon for each app with a new message. A click opens the app.</summary>
+    void Called()
+    {
+        var now = Alerts.Waiting; foreach (var b in calls.Children.Cast<Btn>().Where(b => !now.Contains((AppEntry)b.Tag)).ToList()) { if (now.Count == 0) break; Kit.Calm(b); calls.Children.Remove(b); }
+        foreach (var a in now) if (!calls.Children.Cast<Btn>().Any(b => b.Tag == a))
+        {
+            var hop = new TranslateTransform(); var plate = new Border { Background = T.Accent, CornerRadius = new CornerRadius(10), Width = 30, Height = 28, Opacity = 0 }; var face = new Tile(20, a) { RenderTransform = hop, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; var b = new Btn(T, new Grid { Children = { plate, face } }, () => Alerts.Open(a)) { Width = 32, Height = 28, Radius = 14, Tag = a }.Name($"{a.Name} 有新消息，点击打开", true); b.MouseRightButtonUp += (_, e) => { e.Handled = true; MenuWindow.Show(T, [("window", $"打开 {a.Name}", () => Alerts.Open(a)), ("check", "忽略这次提醒", () => Alerts.Drop(a)), ("mute", $"不再提醒 {a.Name}", () => { Alerts.Mute(a); App.Toast($"不再提醒 {a.Name}，可在 Dock 设置里恢复"); })], false, Below(b), key: "call " + a.Target); };
+            calls.Children.Add(b); Kit.Call(b, hop, plate, new Vector(0, -5));
+        }
+        // The last one leaves together with its glass.
+        if (now.Count == 0) { note!.Leave(18 + left.TW, Y); Scene.Wake(); var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) }; t.Tick += (_, _) => { t.Stop(); if (Alerts.Waiting.Count > 0) return; foreach (var b in calls.Children.Cast<Btn>()) Kit.Calm(b); calls.Children.Clear(); }; t.Start(); } else Arrange();
+    }
+    internal string DevCalls(string v)
+    {
+        if (v == "open" && calls.Children.Count > 0) ((Btn)calls.Children[0]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); return $"beside the window name: glass {note!.On} at {note.X:F0} wide {note.W:F0}, [{string.Join(", ", calls.Children.Cast<Btn>().Select(b => ((AppEntry)b.Tag).Name))}]";
     }
     internal void DevOpen() => Expect(true, 10);
     internal void DevPress(string v)
@@ -71,6 +87,7 @@ public sealed class TopBar : SceneWindow
     {
         int d = Store.S.Now.Detail; bool few = mid != null && Store.S.Slim;
         foreach (var p in new[] { left, right }) { p.Reveal(d); double w = p == right ? Dated() : p.Natural().Width; p.Target(p == left ? 18 : Mon.Width - 18 - w, Y, w, Ht); }
+        if (note != null) { note.Origin = new Point(18 + left.TW - 10, Y + 10); if (Alerts.Waiting.Count > 0) note.Target(18 + left.TW + 8, Y, note.Natural().Width, Ht); else note.Leave(18 + left.TW, Y); }
         if (mid != null)
         {
             // On a slim desktop the capsule is only a small drop with the icon, and there is nothing for the slider to do.
@@ -129,5 +146,5 @@ public sealed class TopBar : SceneWindow
     public void Verify() => bar?.Verify(Mon.Handle);
     /// <summary>The top bar opens over the Dock, not under it.</summary>
     public void Raise() => Native.SetWindowPos(H, -1, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
-    protected override void OnClosed(EventArgs e) { bar?.Remove(); hover.Stop(); quiet.Stop(); Sound.Changed -= Hear; WinList.Changed -= Caption; SystemStats.Tick -= Tick; Apps.Loaded -= Caption; base.OnClosed(e); }
+    protected override void OnClosed(EventArgs e) { bar?.Remove(); hover.Stop(); quiet.Stop(); Sound.Changed -= Hear; WinList.Changed -= Caption; SystemStats.Tick -= Tick; Apps.Loaded -= Caption; Alerts.Changed -= Called; foreach (var b in calls.Children.Cast<Btn>()) Kit.Calm(b); base.OnClosed(e); }
 }

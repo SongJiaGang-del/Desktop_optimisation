@@ -19,7 +19,7 @@ public sealed class Dock : SceneWindow
     // Drawn at this size, then scaled by u.
     const double Size = 50, Gap = 10, PadX = 13, High = 70, Rest = 10;
     public const int Min = 36, Max = 76, MinGap = 4, MaxGap = 80, MaxFloat = 200;
-    sealed class Item { public string Key = "", Label = ""; public FrameworkElement El = null!; public bool Sep; public double S = 1, Cx; public AppEntry? App; public bool Pinned; public Ellipse? Dot; public Tile? Face; public Action? Act; public readonly ScaleTransform Sc = new(); public readonly TranslateTransform Tr = new(); public double W => Sep ? 9 : Size; }
+    sealed class Item { public string Key = "", Label = ""; public FrameworkElement El = null!; public bool Sep; public double S = 1, Cx; public AppEntry? App; public bool Pinned; public Ellipse? Dot; public Tile? Face; public Border? Plate; public bool Calls; public Action? Act; public readonly ScaleTransform Sc = new(); public readonly TranslateTransform Tr = new(); public double W => Sep ? 9 : Size; }
 
     readonly string side; readonly bool flat; readonly double deep, edge, mid, room; readonly Point root;
     readonly Panel glass, bulge; readonly Canvas tipBox; readonly TextBlock tip; readonly Border tipBg; readonly Rectangle catcher, strip; List<Item> items = [];
@@ -53,9 +53,11 @@ public sealed class Dock : SceneWindow
     /// </summary>
     public static double ShyBy => Math.Clamp(Store.S.DockShy, 0, 100) is var v && v >= 50 ? (v - 50) / 50.0 * 60 : -(50 - v) / 50.0 * High * Wanted * .5;
 
-    /// <summary>Space the desktop of the main monitor should leave free on one side. None if the Dock is normally out of sight.</summary>
-    public static double Room(string side) => side == Store.S.DockSide ? inset : 0;
-    static double inset;
+    /// <summary>Space the desktop of this monitor should leave free on one side. None if the Dock is normally out of sight.</summary>
+    public static double Room(string side, Monitor m) => side == Store.S.DockSide ? insets.GetValueOrDefault(m.Device) : 0;
+    static readonly Dictionary<string, double> insets = []; double inset => insets.GetValueOrDefault(Mon.Device);
+    /// <summary>Only these monitors have a Dock now.</summary>
+    public static void Only(IEnumerable<Dock> l) { var on = l.Select(k => k.Mon.Device).ToHashSet(); foreach (var d in insets.Keys.Where(d => !on.Contains(d)).ToList()) insets.Remove(d); }
 
     static double Deep(string side) => side switch { "left" or "right" => 560, "top" => 370 + TopBar.Reserve, _ => 370 };
     static RECT Where(Monitor m, string side) => side switch { "top" => Region(m, 0, 0, m.Width, Deep(side)), "left" => Region(m, 0, 0, Deep(side), m.Height), "right" => Region(m, m.Width - Deep(side), 0, Deep(side), m.Height), _ => Region(m, 0, m.Height - Deep(side), m.Width, Deep(side)) };
@@ -73,7 +75,7 @@ public sealed class Dock : SceneWindow
         void Come() { over = inside = true; Look(); Scene.Wake(); }
         MouseEnter += (_, _) => { if (Gone) return; linger.Stop(); if (hidden) { dwell.Interval = TimeSpan.FromMilliseconds(CallMs); dwell.Start(); } else Come(); }; dwell.Tick += (_, _) => { dwell.Stop(); Come(); };
         MouseLeave += (_, _) => { dwell.Stop(); over = false; if (inside) { linger.Stop(); linger.Start(); } Scene.Wake(); }; linger.Tick += (_, _) => { linger.Stop(); inside = false; Look(); Scene.Wake(); };
-        sized.Tick += (_, _) => Sized(); WinList.Changed += Rebuild; Apps.Loaded += OnApps; Rebuild(); Look(); hide = hidden ? 1 : 0; Motion(1);
+        sized.Tick += (_, _) => Sized(); WinList.Changed += Rebuild; Apps.Loaded += OnApps; Alerts.Changed += Call; Rebuild(); Look(); hide = hidden ? 1 : 0; Motion(1);
     }
     /// <summary>Window rectangle for a stretch along the Dock and a range of depths.</summary>
     Rect Box(double a0, double a1, double d0, double d1) => side switch { "top" => new(a0, edge + d0, a1 - a0, d1 - d0), "left" => new(d0, a0, d1 - d0, a1 - a0), "right" => new(deep - d1, a0, d1 - d0, a1 - a0), _ => new(a0, deep - d1, a1 - a0, d1 - d0) };
@@ -83,7 +85,7 @@ public sealed class Dock : SceneWindow
     void OnApps()
     {
         if (!Store.S.TaskbarRead) { if (TaskbarPins.Import()) Store.S.TaskbarRead = true; else Store.S.Pins ??= Apps.DefaultPins(); Store.Touch(false); }
-        cache.Clear(); foreach (var i in items.Where(i => i.App != null && !Apps.All.Contains(i.App)).ToList()) { Scene.Root.Children.Remove(i.El); items.Remove(i); } Rebuild(); }
+        cache.Clear(); foreach (var i in items.Where(i => i.App != null && !Apps.All.Contains(i.App)).ToList()) { Call(i, false); Scene.Root.Children.Remove(i.El); items.Remove(i); } Rebuild(); }
 
     /// <summary>The app a window belongs to: a known app if there is one, otherwise its program file.</summary>
     public static AppEntry Entry(Win w)
@@ -99,7 +101,14 @@ public sealed class Dock : SceneWindow
         foreach (var a in pins) { var i = Old("a:" + a.Target.ToLowerInvariant(), () => Make(a)); i.Pinned = true; Lamp(i, run.Remove(a)); }
         if (run.Count > 0) { Old("#s2", Sep); foreach (var a in run.Keys.OrderBy(a => { int k = items.FindIndex(i => i.App == a); return k < 0 ? 999 : k; }).Take(Math.Max(2, (int)((room - 260) / ((Size + Gap) * Math.Min(Wanted, flat ? .84 : .64))) - pins.Count))) { var i = Old("a:" + a.Target.ToLowerInvariant(), () => Make(a)); i.Pinned = false; Lamp(i, true); } }
         Old("#s3", Sep); Old("#files", () => Fixed("files", "桌面", () => App.ToggleSearch(true, Mon))); Old("#bin", () => Fixed("bin", "回收站", () => Apps.Open("shell:RecycleBinFolder")));
-        foreach (var i in items) if (!want.Contains(i)) Scene.Root.Children.Remove(i.El); foreach (var i in want) if (!Scene.Root.Children.Contains(i.El)) Scene.Root.Children.Add(i.El); items = want; Scene.Wake();
+        foreach (var i in items) if (!want.Contains(i)) { Call(i, false); Scene.Root.Children.Remove(i.El); } foreach (var i in want) if (!Scene.Root.Children.Contains(i.El)) Scene.Root.Children.Add(i.El); items = want; Call(); Scene.Wake();
+    }
+    /// <summary>The icons of apps with a new message hop, as long as the Dock can be seen. It does not come out for them.</summary>
+    void Call() { foreach (var i in items) if (i.App != null) Call(i, !hidden && !Concealed && Alerts.Has(i.App)); }
+    void Call(Item i, bool on)
+    {
+        if (on == i.Calls) return; i.Calls = on; if (!on) { Kit.Calm(i); return; }
+        var hop = (Grid)((Grid)((Btn)i.El).Content).Tag; Kit.Call(i, (TranslateTransform)hop.RenderTransform, i.Plate!, side switch { "top" => new(0, 13), "left" => new(13, 0), "right" => new(-13, 0), _ => new Vector(0, -13) });
     }
     static void Lamp(Item i, bool on) => Kit.Fade(i.Dot!, on ? .85 : 0, 220);
     Item Sep() => new() { Sep = true, El = new Rectangle { Fill = T.Ink, Opacity = .2, IsHitTestVisible = false } };
@@ -107,7 +116,7 @@ public sealed class Dock : SceneWindow
     {
         i.Dot = new Ellipse { Width = 4, Height = 4, Fill = T.Ink, Opacity = 0, IsHitTestVisible = false, HorizontalAlignment = side switch { "left" => HorizontalAlignment.Left, "right" => HorizontalAlignment.Right, _ => HorizontalAlignment.Center }, VerticalAlignment = side switch { "top" => VerticalAlignment.Top, "bottom" => VerticalAlignment.Bottom, _ => VerticalAlignment.Center } };
         i.Dot.Margin = side switch { "top" => new(0, -7, 0, 0), "left" => new(-7, 0, 0, 0), "right" => new(0, 0, -7, 0), _ => new(0, 0, 0, -7) };
-        var hop = new Grid { Children = { face }, RenderTransform = new TranslateTransform() }; var g = new Grid { Width = Size, Height = Size, Children = { hop, i.Dot }, Tag = hop };
+        var hop = new Grid { Children = { face }, RenderTransform = new TranslateTransform() }; i.Plate = new Border { Background = T.Accent, CornerRadius = new CornerRadius(18), Margin = new Thickness(-5), Opacity = 0, IsHitTestVisible = false }; var g = new Grid { Width = Size, Height = Size, Children = { i.Plate, hop, i.Dot }, Tag = hop };
         var b = new Btn(T, g) { Width = Size, Height = Size, Radius = 14, Focusable = false, RenderTransformOrigin = root, RenderTransform = new TransformGroup { Children = { i.Sc, i.Tr } } }.Name(i.Label); b.Click += (_, _) => { if (!dragged) Click(i); }; b.MouseRightButtonUp += (_, e) => { e.Handled = true; Menu(i); };
         b.PreviewMouseLeftButtonDown += (_, e) => { dragged = false; if (i.Pinned) { drag = i; dragAt = Along; } }; b.PreviewMouseLeftButtonUp += (_, _) => { if (drag != null && dragged) { Store.Touch(false); Dispatcher.BeginInvoke(() => dragged = false, DispatcherPriority.Background); } drag = null; }; i.El = b; return i;
     }
@@ -140,6 +149,7 @@ public sealed class Dock : SceneWindow
         }
         else { if (i.Key == "#files") l.Add(("files", "在文件夹中打开", () => Apps.Open(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)))); if (i.Key == "#bin") l.Add(("bin", "打开回收站", () => Apps.Open("shell:RecycleBinFolder"))); l.Add(("gear", "Dock 设置", () => App.ShowSettings("dock"))); } MenuWindow.Show(T, l, false, Screen(Box(i.Cx - 25, i.Cx + 25, gap, gap + High * u)), side, "dock " + i.Key);
     }
+    internal string DevCalls() => $"dock {Mon.Device} hidden {hidden}: [{string.Join(", ", items.Where(i => i.Calls).Select(i => i.Label))}]";
     internal string DevList() => $"{Mon.Device} {side} {Hiding}{(Kept ? low ? " (blocked)" : " (floats)" : "")} size {Store.S.DockSize} scale {u:F2} gap {gap:F0} glass [{glass.X:F0},{glass.Y:F0} {glass.W:F0}x{glass.H:F0}] hidden {hidden} inset {inset:F0} call {CallMs:F0}ms edge {strip.Height:F0}/{strip.Width:F0} shy {ShyBy:F0} reserved {(bar == null ? 0 : reserved):F0}: " + string.Join(" ", items.Select(i => i.Sep ? "|" : i.Label + (i.App != null && Of(i.App).Count > 0 ? "*" : "")));
     internal void DevPoint(string name) { var i = items.FirstOrDefault(x => x.Label == name); over = inside = i != null; if (i != null) { var p = Box(i.Cx, i.Cx, gap + 30, gap + 30); px = p.X; py = p.Y; } Look(); Scene.Wake(); }
     /// <summary>The change from one behaviour to another is over, animations included.</summary>
@@ -171,7 +181,7 @@ public sealed class Dock : SceneWindow
             }
         }
         else if (bar != null && Settled) { bar.Remove(); bar = null; reserved = 0; }
-        if (Gone) { inside = over = false; drag = null; dwell.Stop(); linger.Stop(); } bool h = Gone || !inside && drag == null && (m == "auto" || blocked); if (h != hidden) { hidden = h; Scene.Wake(); }
+        if (Gone) { inside = over = false; drag = null; dwell.Stop(); linger.Stop(); } bool h = Gone || !inside && drag == null && (m == "auto" || blocked); if (h != hidden) { hidden = h; Scene.Wake(); } Call();
     }
     /// <summary>The area a window must not enter. Only the sides facing the desktop move with the sensitivity.</summary>
     Rect Senses(double half) { double by = ShyBy, at = Kept ? Float : gap; return Box(mid - half - by, mid + half + by, at, Math.Max(at + High * u + by, at + 4)); }
@@ -193,7 +203,7 @@ public sealed class Dock : SceneWindow
         // Size, distance and hiding. Too many icons shrink to fit, with room left for the swelling under the pointer.
         double natural = items.Sum(i => i.W + Gap) - Gap, fit = Math.Min(Wanted, room / (natural + PadX * 2 + 50)); u = Ease(u, fit, 16, 20); gap = Ease(gap, WantedGap, 16, .2); hide = Ease(hide, hidden ? 1 : 0, 13, 20);
         double high = High * u, base0 = gap - hide * (high + gap + 14 + edge), len = natural * u, al = Along;
-        double need = Hiding is "auto" or "none" ? 0 : WantedGap + High * fit + 10; if (Mon.Primary && Math.Abs(need - inset) > 1) { inset = need; Dispatcher.BeginInvoke(App.DockMoved); }
+        double need = Hiding is "auto" or "none" ? 0 : WantedGap + High * fit + 10; if (Math.Abs(need - inset) > 1) { insets[Mon.Device] = need; Dispatcher.BeginInvoke(App.DockMoved); }
 
         // Icons near the pointer grow.
         bool on = over && !hidden && Depth < gap + high + 40 && Math.Abs(al - mid) < len / 2 + 30; hover = Ease(hover, on ? 1 : 0, 14, 10); double c = mid - len / 2;
@@ -222,5 +232,5 @@ public sealed class Dock : SceneWindow
         double cw = Math.Max(tot + PadX * 2 * u, 200) / 2; catcher.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible; Lay(catcher, Box(mid - cw, mid + cw, gap <= 14 ? 0 : gap, gap + high)); strip.Visibility = Fixed_ || Gone ? Visibility.Collapsed : Visibility.Visible; Lay(strip, Box(mid - cw, mid + cw, -edge, -edge + Math.Max(CallEdge, Shared() ? 10 : 0)));
         if (Mon.Primary) App.Desk?.Shade("dock", glass, (Place.L - Mon.Bounds.L) / Mon.Scale, (Place.T - Mon.Bounds.T) / Mon.Scale); return move;
     }
-    protected override void OnClosed(EventArgs e) { bar?.Remove(); dwell.Stop(); linger.Stop(); sized.Stop(); WinList.Changed -= Rebuild; Apps.Loaded -= OnApps; base.OnClosed(e); }
+    protected override void OnClosed(EventArgs e) { bar?.Remove(); dwell.Stop(); linger.Stop(); sized.Stop(); WinList.Changed -= Rebuild; Apps.Loaded -= OnApps; Alerts.Changed -= Call; foreach (var i in items) Call(i, false); base.OnClosed(e); }
 }

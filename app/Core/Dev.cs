@@ -74,6 +74,11 @@ public static class Dev
                     case "desk": App.ToggleSearch(true); res.Add($"desktop {Apps.Desk.Count}, apps {Apps.All.Count}: " + string.Join(" ", Apps.Desk.GroupBy(x => x.Kind).Select(g => g.Key + g.Count()))); break;
                     case "memory": res.Add(App.Desk!.DevMemory(v)); break;
                     case "zone": res.Add(App.Desk!.Zones.DevRun(v)); break;
+                    // On another screen: its number, then as above.
+                    case "zoneat": { var g = v.Split(' ', 2); res.Add(App.Board(App.Mons[int.Parse(g[0])])?.DevRun(g[1]) ?? "no layer there"); break; }
+                    case "haul": { var g = v.Split(' '); res.Add(await Haul.DevRun(g[0], int.Parse(g[1]), new Point(double.Parse(g[2]), double.Parse(g[3])))); break; }
+                    case "alerts": res.Add(App.DevAlerts(v)); break;
+                    case "layers": res.Add(App.DevLayers()); break;
                     case "pick": res.Add(App.DevPick(v)); break;
                     case "icons": res.Add(await Icons(v)); break;
                     case "timing": res.Add(Loop.Report()); break; case "smooth": res.Add((v + ": " + Loop.Smooth()).TrimStart(' ', ':')); break;
