@@ -29,6 +29,8 @@ public interface IFeed : IDisposable
     /// <summary>Hands over the newest frame.</summary>
     /// <param name="use">Gets the picture, and what changed since the last time in pixels of it (null: anything may have).</param>
     bool Take(Action<ID3D11ShaderResourceView, int, int, List<RECT>?> use);
+    /// <summary>Hands over the frame that was taken last once more, or a newer one. False if it is gone.</summary>
+    bool Again(Action<ID3D11ShaderResourceView, int, int> use) => false;
 }
 
 /// <summary>Frames of a single window, wherever it is and whatever covers it.</summary>
@@ -42,7 +44,7 @@ public sealed class Feed : IFeed
     static readonly Guid Regions = new("37869cfa-2b48-5ebf-9afb-dffd805defdb"), Interval = new("67c0ea62-1f85-5061-925a-239be0ac09cb");   // newer than the SDK this is built with
 
     readonly IDirect3DDevice device; readonly Direct3D11CaptureFramePool pool; readonly GraphicsCaptureSession session; readonly Dispatcher ui; readonly Timer later;
-    readonly object gate = new(); Direct3D11CaptureFrame? held; List<RECT>? dirty = []; bool asked, closed; long taken; double every = 16; int frames;
+    readonly object gate = new(); Direct3D11CaptureFrame? held; List<RECT>? dirty = []; bool fresh, asked, closed; long taken; double every = 16; int frames;
     public event Action? Ready;
     public int Frames => frames;
     public float White => 0;
@@ -76,20 +78,23 @@ public sealed class Feed : IFeed
         {
             if (closed) return; Direct3D11CaptureFrame? n; try { n = p.TryGetNextFrame(); } catch (ObjectDisposedException) { return; } if (n == null) return; frames++;
             var d = Changed(n); if (d == null) dirty = null; else if (dirty != null) { dirty.AddRange(d); if (dirty.Count > 400) dirty = null; }
-            held?.Dispose(); held = n; if (asked) return; asked = true;
+            held?.Dispose(); held = n; fresh = true; if (asked) return; asked = true;
         }
         double wait = every - System.Diagnostics.Stopwatch.GetElapsedTime(taken).TotalMilliseconds; if (wait < every * .4) Tell(); else later.Change((int)wait, Timeout.Infinite);
     }
     void Tell() => ui.BeginInvoke(DispatcherPriority.Render, () => { if (!closed) Ready?.Invoke(); });
-    public List<RECT>? Waiting { get { lock (gate) return held == null || dirty == null ? null : [.. dirty]; } }
+    public List<RECT>? Waiting { get { lock (gate) return !fresh || dirty == null ? null : [.. dirty]; } }
     public void Skip() { lock (gate) { if (dirty != null) dirty = []; asked = false; } }
     public bool Take(Action<ID3D11ShaderResourceView, int, int, List<RECT>?> use)
     {
-        Direct3D11CaptureFrame? f; List<RECT>? d; lock (gate) { f = held; held = null; d = dirty; dirty = []; asked = false; } if (f == null) return false; taken = System.Diagnostics.Stopwatch.GetTimestamp();
-        using (f)
-        {
-            var acc = f.Surface.As<IAccess>(); using var src = new ID3D11Texture2D(acc.GetInterface(typeof(ID3D11Texture2D).GUID)); using var sv = Gfx.Dev.CreateShaderResourceView(src); var s = src.Description; use(sv, (int)s.Width, (int)s.Height, d); return true;
-        }
+        List<RECT>? d; lock (gate) { if (!fresh) return false; d = dirty; dirty = []; fresh = asked = false; } taken = System.Diagnostics.Stopwatch.GetTimestamp(); return Again((v, w, h) => use(v, w, h, d));
+    }
+    /// <summary>The frame stays until the next one is there. Of the two there are, Windows always has one to draw into.</summary>
+    public bool Again(Action<ID3D11ShaderResourceView, int, int> use)
+    {
+        Direct3D11CaptureFrame? f; lock (gate) { f = held; held = null; } if (f == null) return false;
+        try { var acc = f.Surface.As<IAccess>(); using var src = new ID3D11Texture2D(acc.GetInterface(typeof(ID3D11Texture2D).GUID)); using var sv = Gfx.Dev.CreateShaderResourceView(src); var s = src.Description; use(sv, (int)s.Width, (int)s.Height); return true; }
+        finally { lock (gate) { if (held == null && !closed) held = f; else f.Dispose(); } }
     }
     /// <summary>The parts of the picture that differ from the frame before, or null if this version of Windows does not tell.</summary>
     static unsafe List<RECT>? Changed(Direct3D11CaptureFrame f)

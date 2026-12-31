@@ -32,7 +32,7 @@ public abstract class Source(nint handle, bool monitor) : IDisposable
         if (Fails == 1 || Given) Log.Write($"no live picture of the {(monitor ? "screen" : "wallpaper")}" + (Given ? "; the Windows capture service is disabled" : ""), e);
     }
     /// <summary>Ends the capture but keeps the last picture, so glass still has something to show.</summary>
-    public void Stop()
+    public virtual void Stop()
     {
         Live?.Dispose(); Live = null;
         opening?.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); else _ = t.Exception; }); opening = null;
@@ -77,15 +77,27 @@ public sealed class Wallpaper(List<Monitor> mons, Dictionary<string, Theme> them
     }
     protected override void Pull()
     {
-        if (Dev.Picture != null) return;
-        // A change away from all glass is not worth a copy of three screens. The colours are still looked at as often as ever.
-        if (Pic.Current && !Still && last != null && (DateTime.Now - asked).TotalMilliseconds < 250 && Live?.Waiting is { } wait && !Loop.Flows(Pic, Shift(wait))) { Live.Skip(); behind = true; return; }
-        behind = false; List<RECT>? dirty = null; if (Live?.Take((from, w, h, d) => { dirty = d; if (Still || Pic.Bounds.W != w || Pic.Bounds.H != h || !Pic.Current) { Still = false; Pic.Bounds = Native.GetWindowRect(Handle, out var b) && b.W > 0 ? b : mons[0].Bounds; last = null; dirty = null; } Pic.Take(from, w, h); }) != true) return;
-        Sample(last == null); Loop.Flow(Pic, dirty == null ? null : Shift(dirty));
+        if (Dev.Picture != null) return; bool all = last == null || (DateTime.Now - asked).TotalMilliseconds >= 250;   // the colours are judged by the whole picture, a few times a second
+        // A change away from all glass is not worth a copy of three screens, and for the others the parts around the glass are enough.
+        if (Pic.Current && !Still && !all && Live?.Waiting is { } wait && !Loop.Flows(Pic, Shift(wait))) { Live.Skip(); behind = true; return; }
+        behind = false; List<RECT>? dirty = null; if (Live?.Take((from, w, h, d) =>
+        {
+            dirty = d; if (Still || Pic.Bounds.W != w || Pic.Bounds.H != h || !Pic.Current) { Still = false; Pic.Bounds = Native.GetWindowRect(Handle, out var b) && b.W > 0 ? b : mons[0].Bounds; last = null; dirty = null; }
+            Pic.Take(from, w, h, 0, all || dirty == null ? null : Loop.Parts(Pic, Shift(dirty)));
+        }) != true) return;
+        if (all) Sample(last == null); Loop.Flow(Pic, dirty == null ? null : Shift(dirty));
     }
     bool behind;
-    /// <summary>For glass that is drawn again for another reason: brings the picture up to date.</summary>
-    public void Renew() { if (!behind) return; behind = false; Live?.Take((from, w, h, _) => { if (Pic.Bounds.W == w && Pic.Bounds.H == h) Pic.Take(from, w, h); else last = null; }); }
+    /// <summary>Before this glass is drawn: brings the picture up to date, unless what it shows is so already.</summary>
+    public void Renew(GlassScene s)
+    {
+        bool Ready(RECT r) { var q = new RECT(Math.Max(r.L - Pic.Bounds.L, 0), Math.Max(r.T - Pic.Bounds.T, 0), Math.Min(r.R - Pic.Bounds.L, Pic.Bounds.W), Math.Min(r.B - Pic.Bounds.T, Pic.Bounds.H)); return q.W <= 0 || q.H <= 0 || Pic.Has(q); }
+        if (behind || !s.Needs(Pic).All(Ready)) Renew();
+    }
+    /// <summary>Takes all of the last frame.</summary>
+    public void Renew() { behind = false; Live?.Again((from, w, h) => { if (Pic.Bounds.W == w && Pic.Bounds.H == h) Pic.Take(from, w, h); else last = null; }); }
+    /// <summary>What was left out has to be fetched while there still is a frame.</summary>
+    public override void Stop() { if (Pic.Current && (behind || !Pic.Has(new RECT(0, 0, Pic.Bounds.W, Pic.Bounds.H)))) Renew(); base.Stop(); }
     List<RECT> Shift(List<RECT> l) => l.Select(r => new RECT(r.L + Pic.Bounds.L, r.T + Pic.Bounds.T, r.R + Pic.Bounds.L, r.B + Pic.Bounds.T)).ToList();
     internal void DevAgain(List<RECT>? where = null) { Pic.Touch(); Loop.Flow(Pic, where); }
     /// <summary>Tells the themes about the colours, a few times a second at most.</summary>

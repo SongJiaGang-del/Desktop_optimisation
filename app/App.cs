@@ -38,7 +38,7 @@ public sealed class App : Application
         SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => Later(rebuild)); SystemEvents.UserPreferenceChanged += (_, x) => { if (x.Category == UserPreferenceCategory.Desktop) Dispatcher.BeginInvoke(() => { if (!quitting && Wall is { Still: true }) { Wall.UseStill(); Loop.RedrawAll(); } }); }; SystemEvents.PowerModeChanged += (_, x) => { if (x.Mode == PowerModes.Resume) Dispatcher.BeginInvoke(() => { Later(rebuild); Weather.Pulse(true); }); };
         SessionEnding += (_, _) => Exit();
         rebuild.Interval = TimeSpan.FromMilliseconds(900); rebuild.Tick += (_, _) => { rebuild.Stop(); Rebuild(); }; refresh.Interval = TimeSpan.FromMilliseconds(120); refresh.Tick += (_, _) => { refresh.Stop(); Pulse(); };
-        tidy.Interval = TimeSpan.FromMilliseconds(2500); tidy.Tick += (_, _) => { if (Loop.Busy || search is { Up: true } || settings is { Up: true }) return; tidy.Stop(); var t = Stopwatch.GetTimestamp(); GC.Collect(2, GCCollectionMode.Aggressive, true, true); Native.Trim(); if (spare) { spare = false; Gfx.Trim(); } Dev.Mark($"tidied in {Stopwatch.GetElapsedTime(t).TotalMilliseconds:F0} ms"); };
+        tidy.Interval = TimeSpan.FromMilliseconds(2500); tidy.Tick += (_, _) => { if (Loop.Busy || search is { Up: true } || settings is { Up: true }) return; tidy.Stop(); var t = Stopwatch.GetTimestamp(); GC.Collect(2, GCCollectionMode.Aggressive, true, true); Native.Trim(); Loop.Sleep(); if (spare) { spare = false; Gfx.Trim(); } Dev.Mark($"tidied in {Stopwatch.GetElapsedTime(t).TotalMilliseconds:F0} ms"); };
         pulse.Interval = TimeSpan.FromMilliseconds(500); pulse.Tick += (_, _) => Pulse(false); pulse.Start(); eye.Interval = TimeSpan.FromMilliseconds(120); eye.Tick += (_, _) => Eye(); eye.Start();
         warm.Interval = TimeSpan.FromSeconds(4); warm.Tick += (_, _) => { if (Resting || Current.Windows.OfType<Window>().Any(w => w.IsActive)) return; if (search == null) (search = new SearchWindow(Mons[0], Over(Mons[0]))).Prepare(); else { warm.Stop(); if (settings == null) (settings = new SettingsWindow(Mons[0], Over(Mons[0]))).Prepare(); Tidy(); } }; warm.Start();
         if (!Store.S.Welcomed) Dispatcher.BeginInvoke(() => { Store.S.Welcomed = true; Store.Touch(false); ShowSettings("system"); }, DispatcherPriority.ApplicationIdle);
@@ -80,7 +80,7 @@ public sealed class App : Application
     /// <summary>Whether floating glass shows the windows below it instead of the wallpaper. Not on battery, because it takes a copy of the screen whenever something changes, and not over Remote Desktop, where every change would have to travel.</summary>
     public static bool Real => Store.S.Behind == "real" && Full && !refused && !SystemParameters.IsRemoteSession;
     public static Picture? Behind(Monitor m) => Real && screens.TryGetValue(m.Handle, out var v) && v is { Running: true, Pic.Current: true } ? v.Pic : Wall?.Pic;
-    public static void Renew(Picture p) { if (Wall?.Pic == p) Wall.Renew(); else foreach (var v in screens.Values) if (v.Pic == p) v.Renew(); }
+    public static void Renew(Picture p, GlassScene s) { if (Wall?.Pic == p) Wall.Renew(s); else foreach (var v in screens.Values) if (v.Pic == p) v.Renew(); }
     /// <summary>Leaves a window out of the copy of the screen that the glass shows: it must not see itself. Screenshots are not affected.</summary>
     public static void Veil(nint h)
     {
@@ -97,6 +97,14 @@ public sealed class App : Application
             bool need = Real && !Resting && bars.Any(b => b.Mon == m && !b.Concealed); if (!screens.TryGetValue(m.Handle, out var v)) { if (!need) continue; screens[m.Handle] = v = new ScreenView(m); } v.Every = every;
             if (need && !v.Running) v.Start(); else if (!need && v.Running) { v.Stop(); Loop.RedrawAll(); }
         }
+    }
+    bool unused; long since;
+    /// <summary>While windows cover the desktop and floating glass shows those, nobody sees the wallpaper. After a while its capture ends, which
+    /// frees over 100 MB of graphics memory. An open desktop always keeps it, because all colours are taken from the wallpaper.</summary>
+    void Use(bool rest)
+    {
+        if (Wall == null || rest) { unused = false; since = 0; return; }
+        if (Desk?.Scene.Paused != true || Loop.Shown(Wall.Pic)) { since = 0; if (unused) { unused = false; Wall.Start(); } } else if (since == 0) since = Environment.TickCount64; else if (!unused && Wall is { Running: true, Pic.Current: true } && Environment.TickCount64 - since > 10_000) { unused = true; Wall.Stop(); spare = true; Tidy(); }
     }
     nint front; RECT frame; long looked; int quiet;
     /// <summary>
@@ -115,8 +123,8 @@ public sealed class App : Application
         {
             if (look || Environment.TickCount64 - looked > 900 || WinList.Stale()) { looked = Environment.TickCount64; WinList.Update(); Native.SHQueryUserNotificationState(out quiet); } bool all = true; int q = quiet;
             foreach (var b in bars) { bool f = q is 3 or 4 && b.Mon.Primary || WinList.FullScreen(b.Mon); b.Conceal(f); all &= f; foreach (var k in docks) if (k.Mon == b.Mon) k.Conceal(f); }
-            bool rest = locked || all; if (rest != Resting) { Resting = rest; if (rest) Wall?.Stop(); else { Wall?.Start(); Loop.RedrawAll(); } } else if (!rest && Wall is { Running: false } && beats % 10 == 0) Wall.Start();
-            Desk?.SetPaused(!Dev.On && (rest || WinList.Covered(Desk.Mon))); Watch(); DockLook(); Loop.Pay(); Shell.Keep(); search?.Check(); if (beats % 2 == 0) { foreach (var b in bars) b.Verify(); foreach (var k in docks) k.Verify(); } if (beats++ % 10 == 0) Weather.Pulse();
+            bool rest = locked || all; if (rest != Resting) { Resting = rest; if (rest) Wall?.Stop(); else { Wall?.Start(); Loop.RedrawAll(); } } else if (!rest && !unused && Wall is { Running: false } && beats % 10 == 0) Wall.Start();
+            Desk?.SetPaused(!Dev.On && (rest || WinList.Covered(Desk.Mon))); Watch(); DockLook(); Loop.Pay(); Use(rest); Shell.Keep(); search?.Check(); if (beats % 2 == 0) { foreach (var b in bars) b.Verify(); foreach (var k in docks) k.Verify(); } if (beats++ % 10 == 0) Weather.Pulse();
         }
         catch (Exception e) { Log.Write("pulse", e); }
     }

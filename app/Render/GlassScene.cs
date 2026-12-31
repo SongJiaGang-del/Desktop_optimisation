@@ -222,7 +222,7 @@ public sealed unsafe class GlassScene : Grid
     {
         var pic = Behind(); if (pic?.View == null || !pic.Current || !image.IsFrontBufferAvailable) return false; bool all = false;
         if (tex == null || gen != Gfx.Generation) { Alloc(); all = true; }
-        App.Renew(pic); bool full = App.Full; var s = Store.S; var look = Look.Now; float k = (float)scale; Data d = default; var blur = pic.Blur((float)(Deep ? look.Deep : look.Sigma) * k, Deep);
+        App.Renew(pic, this); bool full = App.Full; var s = Store.S; var look = Look.Now; float k = (float)scale; Data d = default; var blur = pic.Blur((float)(Deep ? look.Deep : look.Sigma) * k, Deep);
         d.ResX = place.W; d.ResY = place.H; d.OrgX = place.L - pic.Bounds.L; d.OrgY = place.T - pic.Bounds.T; d.WallX = pic.Bounds.W; d.WallY = pic.Bounds.H;
         double l = Math.Sqrt(LightX * LightX + LightY * LightY); d.LightX = (float)(LightX / l); d.LightY = (float)(LightY / l);
         for (int i = 0; i < 3; i++) { d.Tint[i] = Theme.Tint[i]; d.Ink[i] = Theme.ClockInk[i]; }
@@ -265,9 +265,14 @@ public sealed unsafe class GlassScene : Grid
     /// <summary>Whether a change of the wallpaper there, in screen pixels, makes any difference to this glass. Null: it may have changed anywhere.</summary>
     public bool Near(Picture pic, List<RECT>? dirty)
     {
-        bool clock = Clock != null && ClockShown > 0; if (dirty == null) return clock || Area() != null; double by = pic.Reach(Deep) / scale + 40;
-        bool Hit(Rect at) { int l = place.L + (int)((at.Left - by) * scale), t = place.T + (int)((at.Top - by) * scale), r = place.L + (int)((at.Right + by) * scale), b = place.T + (int)((at.Bottom + by) * scale); foreach (var d in dirty) if (d.L < r && d.R > l && d.T < b && d.B > t) return true; return false; }
-        if (clock && Hit(ClockRect)) return true; foreach (var p in Panels) if (p.Shown && !p.Hollow && Hit(new Rect(p.X, p.Y, p.W, p.H))) return true; return false;
+        if (dirty == null) return Clock != null && ClockShown > 0 || Area() != null; foreach (var a in Needs(pic)) foreach (var d in dirty) if (d.L < a.R && d.R > a.L && d.T < a.B && d.B > a.T) return true; return false;
+    }
+    /// <summary>The areas of the wallpaper, in screen pixels, that make a difference to this glass.</summary>
+    /// <param name="more">Pixels to add on every side.</param>
+    public IEnumerable<RECT> Needs(Picture pic, int more = 0)
+    {
+        double by = pic.Reach(Deep) + 40 * scale + more; RECT Around(double x, double y, double w, double h) => new(place.L + (int)(x * scale - by), place.T + (int)(y * scale - by), place.L + (int)((x + w) * scale + by), place.T + (int)((y + h) * scale + by));
+        if (Clock != null && ClockShown > 0) yield return Around(ClockRect.X, ClockRect.Y, ClockRect.Width, ClockRect.Height); foreach (var p in Panels) if (p.Shown && !p.Hollow) yield return Around(p.X, p.Y, p.W, p.H);
     }
     /// <summary>The screen area of the glass, or null if there is none.</summary>
     public RECT? Area() { var a = Rect.Empty; foreach (var p in Panels) if (p.Shown && !p.Hollow) a.Union(new Rect(p.X, p.Y, p.W, p.H)); if (a.IsEmpty) return null; var b = Box(a, 0); return b.W <= 0 || b.H <= 0 ? null : new RECT(b.L + place.L, b.T + place.T, b.R + place.L, b.B + place.T); }
@@ -277,6 +282,8 @@ public sealed unsafe class GlassScene : Grid
     {
         if (tex == null) return; Owes = false; presented = Stopwatch.GetTimestamp(); image.Lock(); foreach (var r in now) image.AddDirtyRect(r); foreach (var r in old) if (!now.Contains(r)) image.AddDirtyRect(r); image.Unlock(); old.Clear(); old.AddRange(now);
     }
+    /// <summary>Gives up the surfaces while the window is closed. They are made again for the first picture.</summary>
+    public void Sleep() { if (Paused && !IsVisible) Release(); }
     public void Close() { Loop.Remove(this); Theme.Changed -= OnTheme; Release(); }
 }
 
@@ -301,11 +308,23 @@ public static class Loop
         bool any = false; Looks++; foreach (var s in scenes) if (!s.Paused && s.Behind() == p) { if (!s.Near(p, dirty)) Later(p); else if (s.Slow && !s.Due) s.Owes = true; else any = s.Dirty = true; }
         if (!any) return; Uses++; if (on || scenes.Any(s => s.Awake)) Kick(); else Pass(0);
     }
+    /// <summary>The parts of the wallpaper that are about to be drawn, with overlapping ones put together. Null: anything may have changed.</summary>
+    public static List<RECT>? Parts(Picture p, List<RECT>? dirty)
+    {
+        if (dirty == null) return null; int x = p.Bounds.L, y = p.Bounds.T, w = p.Bounds.W, h = p.Bounds.H; var l = new List<RECT>();
+        foreach (var s in scenes) if (!s.Paused && s.Behind() == p && (s.Awake || s.Dirty || s.Near(p, dirty) && !(s.Slow && !s.Due))) foreach (var n in s.Needs(p, p.Spread(s.Deep))) { var r = new RECT(Math.Clamp(n.L - x, 0, w), Math.Clamp(n.T - y, 0, h), Math.Clamp(n.R - x, 0, w), Math.Clamp(n.B - y, 0, h)); if (r.W > 0 && r.H > 0) l.Add(r); }
+        double Size(RECT r) => (double)r.W * r.H;
+        for (int i = 0; i < l.Count; i++) for (int k = i + 1; k < l.Count; k++) { RECT a = l[i], b = l[k], u = new(Math.Min(a.L, b.L), Math.Min(a.T, b.T), Math.Max(a.R, b.R), Math.Max(a.B, b.B)); if (Size(u) > Size(a) + Size(b)) continue; l[i] = u; l.RemoveAt(k); k = i; }
+        return l;
+    }
+    public static void Sleep() { foreach (var s in scenes) s.Sleep(); }
+    /// <summary>Whether glass that is not at rest shows this picture.</summary>
+    public static bool Shown(Picture p) => scenes.Any(s => !s.Paused && s.Behind() == p && s.Near(p, null));
     /// <summary>Whether any glass has to be drawn right now for a change there. Notes what has to be made up for later.</summary>
     public static bool Flows(Picture p, List<RECT> dirty) { bool any = false; foreach (var s in scenes) if (!s.Paused && s.Behind() == p) { if (!s.Near(p, dirty)) Later(p); else if (s.Slow && !s.Due) s.Owes = true; else any = true; } return any; }
     static DispatcherTimer? late;
     /// <summary>Glass was left as it is, relying on what Windows says has changed. When the wallpaper stands still, all of it is drawn once more, to be sure.</summary>
-    static void Later(Picture p) { if (late == null) { late = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1500) }; late.Tick += (_, _) => { late.Stop(); if (App.Wall?.Pic is { } q) { App.Renew(q); Flow(q, null); } }; } late.Stop(); late.Start(); }
+    static void Later(Picture p) { if (late == null) { late = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1500) }; late.Tick += (_, _) => { late.Stop(); if (App.Wall is { } w) { w.Renew(); Flow(w.Pic, null); } }; } late.Stop(); late.Start(); }
     /// <summary>Draws what is owed on covered screens.</summary>
     public static void Pay() { bool any = false; foreach (var s in scenes) if (s.Owes && !s.Paused && (!s.Slow || s.Due)) { s.Owes = false; any = s.Dirty = true; } if (!any) return; if (on || scenes.Any(s => s.Awake)) Kick(); else Pass(0); }
     static DispatcherTimer? calm; static Picture? calmed;
