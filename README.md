@@ -4,7 +4,7 @@ Windows 11 桌面美化程序。用顶栏、Dock 和桌面组件替换任务栏�
 
 ![水滴桌面：顶栏、Dock、时间、天气、待办、大文件夹、音乐和系统状态](docs/images/desktop.jpg)
 
-当前版本 0.10.1，[下载安装包](https://github.com/SongJiaGang-del/Desktop_optimisation/releases/latest)。
+当前版本 0.10.2，[下载安装包](https://github.com/SongJiaGang-del/Desktop_optimisation/releases/latest)。
 
 ## 功能
 
