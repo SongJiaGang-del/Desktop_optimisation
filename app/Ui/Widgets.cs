@@ -125,9 +125,14 @@ public sealed class SystemWidget : Widget
     {
         AppEntry? App(string n, string? exe) => exe == null ? null : names.TryGetValue(exe, out var e) ? e : names[exe] = Apps.ForExe(null, exe, n);
         // Steps of 10 MB, so that the figures and the order do not flicker.
-        var l = SystemStats.Top.Select(x => (app: App(x.name, x.exe), x.name, x.mb)).GroupBy(x => x.app?.Name ?? x.name).Select(g => (name: g.Key, g.First().app, mb: Math.Round(g.Sum(x => x.mb) / 10) * 10)).OrderByDescending(x => x.mb).ThenBy(x => x.name, StringComparer.Ordinal).Take(Many).ToList();
-        while (rows.Count < l.Count) { var r = new MemoryRow(T); rows.Add(r); list.Children.Add(r); } for (int i = 0; i < rows.Count; i++) { rows[i].Visibility = i < l.Count ? Visibility.Visible : Visibility.Collapsed; if (i < l.Count) rows[i].Show(l[i].name, l[i].app, l[i].mb); }
+        var l = SystemStats.Top.Select(x => (app: App(x.name, x.exe), x.name, x.mb)).GroupBy(x => x.app?.Name ?? x.name).Select(g => (name: g.Key, g.First().app, mb: Math.Round(g.Sum(x => x.mb) / 10) * 10, all: g.Select(x => x.name).ToArray())).OrderByDescending(x => x.mb).ThenBy(x => x.name, StringComparer.Ordinal).Take(Many).ToList();
+        while (rows.Count < l.Count) { var r = new MemoryRow(T, Menu); rows.Add(r); list.Children.Add(r); } for (int i = 0; i < rows.Count; i++) { rows[i].Visibility = i < l.Count ? Visibility.Visible : Visibility.Collapsed; if (i < l.Count) rows[i].Show(l[i].name, l[i].app, l[i].mb, l[i].all); }
         count = l.Count; block.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+    /// <summary>Opens beside the widget, level with the row, so that all other rows stay within reach.</summary>
+    void Menu(MemoryRow r)
+    {
+        Point a = P.Host!.PointToScreen(new Point()), b = P.Host.PointToScreen(new Point(P.W, 0)), t = r.PointToScreen(new Point()), u = r.PointToScreen(new Point(0, r.ActualHeight)); MenuWindow.List(T, Leave.Menu(r.Title, r.Names), false, new RECT((int)a.X, (int)t.Y, (int)b.X, (int)u.Y), Store.S.Places[Id].Right ? "right" : "left");
     }
     protected override void Stretched() => scroll.Fit(Math.Min(count, Few + Given) * MemoryRow.High, count * MemoryRow.High);
     public override bool Wheel(int delta) => Level >= 88 && scroll.Wheel(-delta / 120.0 * 3 * MemoryRow.High);
@@ -140,10 +145,15 @@ public sealed class SystemWidget : Widget
 /// <summary>A program and the memory it uses.</summary>
 public sealed class MemoryRow : Grid
 {
-    public const double High = 24; readonly Tile tile = new(18); readonly Border none; readonly TextBlock name, size; AppEntry? app;
+    public const double High = 24; readonly Tile tile = new(18); readonly Border none; readonly TextBlock name, size; AppEntry? app; public string Title => name.Text; public string[] Names { get; private set; } = [];
     internal string Label => $"{name.Text} {size.Text}{(app == null ? " (no icon)" : "")}";
-    public MemoryRow(Theme t) { Height = High; name = Kit.Text("", 14, t.Ink).M(10, 0, 10); size = Kit.Text("", 12, t.Ink2, null, true); none = Tile.Glyph(t, "system", 18); Children.Add(Kit.Row("a*a", new Grid { Children = { none, tile } }, name, size)); }
-    public void Show(string n, AppEntry? a, double mb) { name.Text = n; size.Text = mb >= 1000 ? $"{mb / 1024:F1} GB" : $"{mb:F0} MB"; tile.Visibility = a != null ? Visibility.Visible : Visibility.Hidden; none.Visibility = a == null ? Visibility.Visible : Visibility.Hidden; if (a != null && a != app) tile.Show(a); app = a; }
+    public MemoryRow(Theme t, Action<MemoryRow> menu)
+    {
+        Height = High; Background = Brushes.Transparent; MouseRightButtonUp += (_, e) => { e.Handled = true; menu(this); };
+        name = Kit.Text("", 14, t.Ink).M(10, 0, 10); size = Kit.Text("", 12, t.Ink2, null, true); none = Tile.Glyph(t, "system", 18); Children.Add(Kit.Row("a*a", new Grid { Children = { none, tile } }, name, size));
+    }
+    /// <param name="names">The names of the processes this row adds up.</param>
+    public void Show(string n, AppEntry? a, double mb, string[] names) { name.Text = n; Names = names; size.Text = mb >= 1000 ? $"{mb / 1024:F1} GB" : $"{mb:F0} MB"; tile.Visibility = a != null ? Visibility.Visible : Visibility.Hidden; none.Visibility = a == null ? Visibility.Visible : Visibility.Hidden; if (a != null && a != app) tile.Show(a); app = a; }
 }
 
 /// <summary>A reading whose recent history fills the cell like liquid.</summary>

@@ -3,154 +3,131 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
-using Windows.Graphics.Capture;
-using Windows.Graphics.DirectX;
-using Windows.Graphics.DirectX.Direct3D11;
-using WinRT;
 
 namespace Droplet;
+
+/// <summary>Pictures that come from Windows: opened in the background, asked for again after a failure.</summary>
+public abstract class Source(nint handle, bool monitor) : IDisposable
+{
+    public readonly Picture Pic = new(); protected IFeed? Live; Task<IFeed>? opening; protected int Fails; protected DateTime Next; protected bool Given; double every = 33;
+    public bool Running => Live != null || opening != null;
+    protected virtual nint Handle => handle;
+    /// <summary>
+    /// Asks Windows for the live picture. The request runs on another thread, because a broken capture service can take minutes to answer.
+    /// After a failure each further attempt waits longer.
+    /// </summary>
+    public void Start()
+    {
+        if (Running || Given || DateTime.Now < Next) return; var h = Handle; if (h == 0) { Miss(null); return; }
+        var dev = Gfx.Dev; var ui = Dispatcher.CurrentDispatcher; double e = every; var t = opening = Task.Run<IFeed>(() => { if (Dev.CaptureError != 0) Marshal.ThrowExceptionForHR(Dev.CaptureError); return monitor ? Mirror.Open(h, dev, ui, e, Lose) : Feed.Open(h, dev, ui, e); }); t.ContinueWith(_ => ui.BeginInvoke(DispatcherPriority.Render, Adopt));
+    }
+    void Lose(Exception e) { Stop(); Miss(e); Loop.Below(null); Loop.RedrawAll(); }
+    /// <summary>5 seconds after the first failure, then twice as long each time up to 5 minutes. A disabled Windows service will not come back by itself, so that ends the attempts.</summary>
+    void Miss(Exception? e)
+    {
+        Fails++; Next = DateTime.Now.AddSeconds(Math.Min(300, 5 * Math.Pow(2, Math.Min(Fails, 7) - 1))); Given = e?.HResult == unchecked((int)0x80070422);
+        if (Fails == 1 || Given) Log.Write($"no live picture of the {(monitor ? "screen" : "wallpaper")}" + (Given ? "; the Windows capture service is disabled" : ""), e);
+    }
+    /// <summary>Ends the capture but keeps the last picture, so glass still has something to show.</summary>
+    public void Stop()
+    {
+        Live?.Dispose(); Live = null;
+        opening?.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); else _ = t.Exception; }); opening = null;
+    }
+    protected void Adopt()
+    {
+        if (opening is not { IsCompleted: true } t) return; opening = null;
+        if (t.IsCompletedSuccessfully) { Live = t.Result; Live.Every = every; Fails = 0; Next = default; Live.Ready += Pull; Pull(); } else Miss(t.Exception?.GetBaseException());
+    }
+    /// <summary>Shortest time between two pictures, in milliseconds.</summary>
+    public double Every { get => every; set { if (Math.Abs(value - every) < 1) return; every = value; if (Live != null) Live.Every = value; } }
+    protected abstract void Pull();
+    internal string DevState => $"live {Live != null} opening {opening != null} frames {Live?.Frames} every {every:F0} ms fails {Fails} next in {Math.Max(0, (Next - DateTime.Now).TotalSeconds):F0}s given up {Given} picture {Pic.View != null}";
+    public virtual void Dispose() { Stop(); Pic.Dispose(); }
+}
 
 /// <summary>
 /// Live copy of the desktop wallpaper, whatever draws it (Windows itself or Wallpaper Engine).
 /// Captures the shell's own "Progman" window, so app windows never appear in it.
 /// </summary>
-public sealed class Wallpaper : IDisposable
+public sealed class Wallpaper(List<Monitor> mons, Dictionary<string, Theme> themes) : Source(0, false)
 {
-    [ComImport, Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IInterop { nint CreateForWindow(nint w, in Guid iid); nint CreateForMonitor(nint m, in Guid iid); }
-    [ComImport, Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IAccess { nint GetInterface(in Guid iid); }
-    [DllImport("d3d11.dll")] static extern int CreateDirect3D11DeviceFromDXGIDevice(nint d, out nint o);
-
-    public RECT Bounds;
-    public ID3D11ShaderResourceView? View { get; private set; }
-    public const float LodBias = 1;                 // the kept copy is half size
-    readonly List<Monitor> mons; readonly Dictionary<string, Theme> themes;
-    ID3D11Texture2D? tex, probe, staging; ID3D11RenderTargetView? rtv, probeRtv;
-    byte[]? last; int gen;
-
-    /// <summary>A running capture. It can be opened on any thread.</summary>
-    sealed record Live(IDirect3DDevice Device, GraphicsCaptureItem Item, Direct3D11CaptureFramePool Pool, GraphicsCaptureSession Session)
-    {
-        public void Close() { try { Session.Dispose(); Pool.Dispose(); Device.Dispose(); } catch { } }
-    }
-    Live? live; Task<Live>? opening; int fails; DateTime next; bool given;
-
-    public Wallpaper(List<Monitor> monitors, Dictionary<string, Theme> themes) { mons = monitors; this.themes = themes; }
-    public bool Running => live != null || opening != null;
+    protected override nint Handle => Native.FindWindow("Progman", null);
     /// <summary>The picture is the still wallpaper file (or a plain colour), because Windows gives no live one.</summary>
     public bool Still { get; private set; }
     /// <summary>The first attempt is over and there will be no live picture for now.</summary>
-    public bool Failed => fails > 0;
-    internal string DevState => $"live {live != null} opening {opening != null} fails {fails} next in {Math.Max(0, (next - DateTime.Now).TotalSeconds):F0}s given up {given} still {Still} picture {View != null}";
+    public bool Failed => Fails > 0;
+    readonly Probe probe = new(mons.Count); DateTime asked; byte[]? last;
 
-    /// <summary>
-    /// Asks Windows for the live picture. The request runs on another thread, because a broken capture service can take minutes to answer;
-    /// <see cref="Poll"/> picks up the result. After a failure each further attempt waits longer.
-    /// </summary>
-    public void Start()
-    {
-        if (Running || given || DateTime.Now < next) return;
-        var h = Native.FindWindow("Progman", null); if (h == 0) { Miss(null); return; }
-        if (gen != Gfx.Generation) { Free(); gen = Gfx.Generation; }
-        Native.GetWindowRect(h, out var r); if (r.W > 0 && r.H > 0 && !Still) Bounds = r;
-        var dev = Gfx.Dev; opening = Task.Run(() => Open(h, dev));
-    }
-    static Live Open(nint h, ID3D11Device dev)
-    {
-        if (Dev.CaptureError != 0) Marshal.ThrowExceptionForHR(Dev.CaptureError);
-        IDirect3DDevice device; using (var dx = dev.QueryInterface<IDXGIDevice>()) { Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dx.NativePointer, out var p)); device = MarshalInterface<IDirect3DDevice>.FromAbi(p); Marshal.Release(p); }
-        using var f = ActivationFactory.Get("Windows.Graphics.Capture.GraphicsCaptureItem");
-        var io = (IInterop)Marshal.GetObjectForIUnknown(f.ThisPtr);
-        var ip = io.CreateForWindow(h, new Guid("79C3F95B-31F7-4EC2-A464-632EF5D30760")); var item = GraphicsCaptureItem.FromAbi(ip); Marshal.Release(ip);
-        var pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 1, item.Size);
-        var session = pool.CreateCaptureSession(item); var l = new Live(device, item, pool, session);
-        try { session.IsCursorCaptureEnabled = false; session.IsBorderRequired = false; } catch { }
-        try { session.StartCapture(); return l; } catch { l.Close(); throw; }
-    }
-    /// <summary>5 seconds after the first failure, then twice as long each time up to 5 minutes. A disabled Windows service will not come back by itself, so that ends the attempts.</summary>
-    void Miss(Exception? e)
-    {
-        fails++; next = DateTime.Now.AddSeconds(Math.Min(300, 5 * Math.Pow(2, Math.Min(fails, 7) - 1))); given = e?.HResult == unchecked((int)0x80070422);
-        if (fails == 1 || given) Log.Write("no live wallpaper, using the still one" + (given ? "; the Windows capture service is disabled" : ""), e);
-    }
-    /// <summary>Ends the capture but keeps the last picture, so glass still has something to show.</summary>
-    public void Stop()
-    {
-        live?.Close(); live = null;
-        opening?.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Close(); else _ = t.Exception; }); opening = null;
-    }
-    void Adopt()
-    {
-        if (opening is not { IsCompleted: true } t) return; opening = null;
-        if (t.IsCompletedSuccessfully) { live = t.Result; fails = 0; next = default; } else Miss(t.Exception?.GetBaseException());
-    }
+    /// <summary>For the start, when windows are not up yet and nothing arrives by itself.</summary>
+    public bool Wait(int ms) { for (int i = 0; i < ms / 10 && !Pic.Current && !Failed; i++) { Thread.Sleep(10); Adopt(); if (Live != null && !Pic.Current) Pull(); } return Pic.Current; }
 
     /// <summary>Draws the wallpaper file Windows is set to, so that the glass keeps its look without a live picture.</summary>
     public void UseStill()
     {
-        if (gen != Gfx.Generation) { Free(); gen = Gfx.Generation; }
-        int l = mons.Min(m => m.Bounds.L), t = mons.Min(m => m.Bounds.T), r = mons.Max(m => m.Bounds.R), b = mons.Max(m => m.Bounds.B); Bounds = new RECT(l, t, r, b);
-        int w = Math.Max(Bounds.W / 2, 1), h = Math.Max(Bounds.H / 2, 1); var v = new DrawingVisual(); RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality);
-        using (var g = v.RenderOpen()) StillWallpaper.Draw(g, mons, Bounds);
+        int l = mons.Min(m => m.Bounds.L), t = mons.Min(m => m.Bounds.T), r = mons.Max(m => m.Bounds.R), b = mons.Max(m => m.Bounds.B); var all = Pic.Bounds = new RECT(l, t, r, b);
+        int w = Math.Max(all.W / 2, 1), h = Math.Max(all.H / 2, 1); var v = new DrawingVisual(); RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality);
+        using (var g = v.RenderOpen()) if (Dev.Picture is { } own) g.DrawImage(own, new Rect(0, 0, w, h)); else StillWallpaper.Draw(g, mons, all);
         var o = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32); o.Render(v); var px = new byte[w * h * 4]; o.CopyPixels(px, w * 4, 0);
-        if (tex == null || tex.Description.Width != w || tex.Description.Height != h) Alloc(w, h);
-        unsafe { fixed (byte* p = px) Gfx.Ctx.UpdateSubresource(tex!, 0, null, (nint)p, (uint)(w * 4), 0); }
-        Gfx.Ctx.GenerateMips(View!); Still = true; last = null; Probe();
+        unsafe { fixed (byte* p = px) { using var tex = Gfx.Dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)w, (uint)h, 1, 1, BindFlags.ShaderResource), [new SubresourceData((nint)p, (uint)(w * 4))]); using var sv = Gfx.Dev.CreateShaderResourceView(tex); Pic.Take(sv, all.W, all.H); } }
+        Still = true; last = null; Sample(true);
     }
+    protected override void Pull()
+    {
+        if (Dev.Picture != null) return;
+        // A change away from all glass is not worth a copy of three screens. The colours are still looked at as often as ever.
+        if (Pic.Current && !Still && last != null && (DateTime.Now - asked).TotalMilliseconds < 250 && Live?.Waiting is { } wait && !Loop.Flows(Pic, Shift(wait))) { Live.Skip(); behind = true; return; }
+        behind = false; List<RECT>? dirty = null; if (Live?.Take((from, w, h, d) => { dirty = d; if (Still || Pic.Bounds.W != w || Pic.Bounds.H != h || !Pic.Current) { Still = false; Pic.Bounds = Native.GetWindowRect(Handle, out var b) && b.W > 0 ? b : mons[0].Bounds; last = null; dirty = null; } Pic.Take(from, w, h); }) != true) return;
+        Sample(last == null); Loop.Flow(Pic, dirty == null ? null : Shift(dirty));
+    }
+    bool behind;
+    /// <summary>For glass that is drawn again for another reason: brings the picture up to date.</summary>
+    public void Renew() { if (!behind) return; behind = false; Live?.Take((from, w, h, _) => { if (Pic.Bounds.W == w && Pic.Bounds.H == h) Pic.Take(from, w, h); else last = null; }); }
+    List<RECT> Shift(List<RECT> l) => l.Select(r => new RECT(r.L + Pic.Bounds.L, r.T + Pic.Bounds.T, r.R + Pic.Bounds.L, r.B + Pic.Bounds.T)).ToList();
+    internal void DevAgain(List<RECT>? where = null) { Pic.Touch(); Loop.Flow(Pic, where); }
+    /// <summary>Tells the themes about the colours, a few times a second at most.</summary>
+    void Sample(bool now)
+    {
+        if (!now && (DateTime.Now - asked).TotalMilliseconds < 250) return; asked = DateTime.Now; var a = Pic.Bounds;
+        if (probe.Read(Pic, mons.Select(m => ((m.Bounds.L - a.L) / (float)a.W, (m.Bounds.T - a.T) / (float)a.H, m.Bounds.W / (float)a.W, m.Bounds.H / (float)a.H)).ToList(), now) is not { } px) return;
+        int one = Theme.GW * Theme.GH * 4; for (int i = 0; i < mons.Count; i++) { int diff = last == null ? 999 : 0; for (int k = i * one; last != null && k < (i + 1) * one; k++) diff = Math.Max(diff, Math.Abs(px[k] - last[k])); if (diff > 1) themes[mons[i].Device].Sample(px.AsSpan(i * one, one)); } last = px;
+    }
+    public override void Dispose() { base.Dispose(); probe.Dispose(); }
+}
 
-    /// <summary>Takes the newest frame if there is one. Returns true when the picture visibly changed.</summary>
-    public unsafe bool Poll()
+/// <summary>
+/// Live copy of everything on one monitor except our own floating windows: what really lies behind the top bar and the Dock.
+/// </summary>
+public sealed class ScreenView : Source
+{
+    readonly Monitor mon; readonly Probe probe = new(1); readonly float[] lum = new float[Theme.GW * Theme.GH]; DateTime asked; bool known; public bool Known => known;
+    public ScreenView(Monitor m) : base(m.Handle, true) { mon = m; Pic.Bounds = m.Bounds; }
+    protected override void Pull()
     {
-        Adopt(); if (live == null) return false;
-        Direct3D11CaptureFrame? fr = null;
-        while (live.Pool.TryGetNextFrame() is { } n) { fr?.Dispose(); fr = n; }
-        if (fr == null) return false;
-        using (fr)
-        {
-            var id = typeof(ID3D11Texture2D).GUID; var acc = fr.Surface.As<IAccess>(); using var src = new ID3D11Texture2D(acc.GetInterface(id));
-            var d = src.Description; int w = Math.Max((int)d.Width / 2, 1), h = Math.Max((int)d.Height / 2, 1);
-            if (tex == null || tex.Description.Width != w || tex.Description.Height != h) Alloc(w, h);
-            using (var sv = Gfx.Dev.CreateShaderResourceView(src)) Gfx.Copy(sv, rtv!, 0, 0, w, h, 0, 0, 1, 1, 0);
-            Gfx.Ctx.GenerateMips(View!);
-            if (Still) { Still = false; if (Native.GetWindowRect(Native.FindWindow("Progman", null), out var b)) Bounds = b; last = null; }
-        }
-        return Probe();
+        // Copying the screen is only worth it if something changed near the glass. Otherwise the frame waits until the glass moves.
+        if (Pic.Current && Live?.Waiting is { } w && !Loop.Wants(Pic, Shift(w))) { Live.Skip(); behind = true; return; }
+        var dirty = Take(); if (taken) Loop.Seen(Pic, dirty);
     }
-    void Alloc(int w, int h)
+    bool behind, taken;
+    /// <summary>For glass that moves to another place: brings the picture up to date there.</summary>
+    public void Renew() { if (behind) Take(); }
+    List<RECT> Shift(List<RECT> l) => l.Select(r => new RECT(r.L + mon.Bounds.L, r.T + mon.Bounds.T, r.R + mon.Bounds.L, r.B + mon.Bounds.T)).ToList();
+    List<RECT>? Take()
     {
-        Free();
-        tex = Gfx.Dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)w, (uint)h, 1, 0, BindFlags.ShaderResource | BindFlags.RenderTarget, miscFlags: ResourceOptionFlags.GenerateMips));
-        View = Gfx.Dev.CreateShaderResourceView(tex); rtv = Gfx.Dev.CreateRenderTargetView(tex, new RenderTargetViewDescription(RenderTargetViewDimension.Texture2D, Format.B8G8R8A8_UNorm, 0));
-        uint ph = (uint)(Theme.GH * mons.Count);
-        probe = Gfx.Dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, Theme.GW, ph, 1, 1, BindFlags.RenderTarget)); probeRtv = Gfx.Dev.CreateRenderTargetView(probe);
-        staging = Gfx.Dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, Theme.GW, ph, 1, 1, BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read)); last = null;
+        behind = false; List<RECT>? dirty = null; taken = Live?.Take((from, w, h, d) => { bool same = Pic.Current; Pic.Take(from, w, h, Live.White); dirty = same ? d : null; }) == true; if (!taken) return null;
+        if ((DateTime.Now - asked).TotalMilliseconds > 250) { bool first = !known; asked = DateTime.Now; if (probe.Read(Pic, [(0, 0, 1, 1)], first) is { } px) { known = true; for (int i = 0; i < lum.Length; i++) lum[i] = (.114f * px[i * 4] + .587f * px[i * 4 + 1] + .299f * px[i * 4 + 2]) / 255; Loop.Below(this); } }
+        return dirty == null ? null : Shift(dirty);
     }
-    unsafe bool Probe()
+    /// <summary>Average brightness of a part of the screen, given in screen pixels.</summary>
+    public double Light(RECT r)
     {
-        for (int i = 0; i < mons.Count; i++)
-        {
-            var b = mons[i].Bounds;
-            Gfx.Copy(View!, probeRtv!, 0, i * Theme.GH, Theme.GW, Theme.GH, (b.L - Bounds.L) / (float)Bounds.W, (b.T - Bounds.T) / (float)Bounds.H, b.W / (float)Bounds.W, b.H / (float)Bounds.H, MathF.Log2(b.W / 2f / Theme.GW));
-        }
-        Gfx.Ctx.CopyResource(staging!, probe!); var m = Gfx.Ctx.Map(staging!, 0, MapMode.Read);
-        int row = Theme.GW * 4, one = row * Theme.GH; var px = new byte[one * mons.Count];
-        for (int y = 0; y < Theme.GH * mons.Count; y++) Marshal.Copy(m.DataPointer + y * (int)m.RowPitch, px, y * row, row);
-        Gfx.Ctx.Unmap(staging!, 0);
-        bool any = false;
-        for (int i = 0; i < mons.Count; i++)
-        {
-            int diff = 0; if (last == null) diff = 999; else for (int k = i * one; k < (i + 1) * one; k++) diff = Math.Max(diff, Math.Abs(px[k] - last[k]));
-            if (diff < 2) continue;
-            any = true; themes[mons[i].Device].Sample(px.AsSpan(i * one, one));
-        }
-        if (any) last = px;
-        return any;
+        var b = mon.Bounds; int x0 = Math.Clamp((r.L - b.L) * Theme.GW / b.W, 0, Theme.GW - 1), x1 = Math.Clamp((r.R - b.L) * Theme.GW / b.W, x0, Theme.GW - 1), y0 = Math.Clamp((r.T - b.T) * Theme.GH / b.H, 0, Theme.GH - 1), y1 = Math.Clamp((r.B - b.T) * Theme.GH / b.H, y0, Theme.GH - 1); double s = 0;
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) s += lum[y * Theme.GW + x]; return s / ((x1 - x0 + 1) * (y1 - y0 + 1));
     }
-    void Free() { foreach (var d in new IDisposable?[] { View, rtv, tex, probeRtv, probe, staging }) d?.Dispose(); View = null; rtv = null; tex = null; probeRtv = null; probe = null; staging = null; last = null; }
-    public void Dispose() { Stop(); Free(); }
+    public override void Dispose() { base.Dispose(); probe.Dispose(); }
 }
 
 /// <summary>The picture chosen in the Windows settings, laid out the way Windows does it.</summary>

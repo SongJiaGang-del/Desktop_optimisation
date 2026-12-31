@@ -147,7 +147,7 @@ public sealed class ZoneBoard
         if (S.Zones.Count >= Zones.Max) { App.Toast($"最多可以有 {Zones.Max} 个大文件夹"); return null; }
         var room = Room; var p = at ?? new Point(room.X + (room.Width - Zones.NewW) / 2, room.Y + (room.Height - Zones.NewH) / 2); var name = "大文件夹"; for (int i = 2; S.Zones.Any(x => x.Name == name); i++) name = $"大文件夹 {i}";
         var z = new Zone { Name = name }; var others = Taken; others.Add(clock); var q = Zones.Nearest(new Rect(p.X, p.Y, z.W, z.H), others, room, Zones.Gap, 6) ?? Within(new Rect(p.X, p.Y, z.W, z.H), room); z.X = q.X; z.Y = q.Y; S.Zones.Add(z); Store.Touch();
-        if (!S.Shows(z)) App.Toast("已新建。把信息度调高一点就能看到它"); else if (rename) Win.Dispatcher.BeginInvoke(() => views.FirstOrDefault(v => v.Z == z)?.Rename(), DispatcherPriority.Input); return z;
+        if (!S.Shows(z)) App.Toast(S.Slim ? "已新建。恢复完整桌面后就能看到它" : "已新建。把信息度调高一点就能看到它"); else if (rename) Win.Dispatcher.BeginInvoke(() => views.FirstOrDefault(v => v.Z == z)?.Rename(), DispatcherPriority.Input); return z;
     }
     /// <summary>Opens the menu of the folder at this point. False if there is none.</summary>
     public bool Menu(Point p) { if (At(p) is not { } v) return false; v.Menu(); return true; }
@@ -279,7 +279,7 @@ public sealed class ZoneView
         thumb = new Border { Width = 4, CornerRadius = new CornerRadius(2), Background = t.Ink2, Opacity = .55, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center }; rail = new Grid { Width = 14, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, Zones.Head, 1, 32), Children = { thumb }, Visibility = Visibility.Collapsed };
         var arc = new Path { Data = Geometry.Parse("M0,13 A13,13 0 0 0 13,0"), Stroke = t.Ink2, StrokeThickness = 2.2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 9, 9), Opacity = 0 };
         var grip = new Grid { Width = 28, Height = 28, Background = Brushes.Transparent, Cursor = Cursors.SizeNWSE, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Children = { arc } }.Name("调整大小");
-        body = new Grid { Children = { glow, hint, port, head, rail, grip } }; P = b.Win.Scene.Add(ZoneBoard.Round); P.Body = body; P.Host = new Canvas { Visibility = Visibility.Hidden, Background = Brushes.Transparent, AllowDrop = true, Cursor = Cursors.Arrow }; P.Host.Children.Add(body); b.Win.Scene.Root.Children.Add(P.Host);
+        body = new Grid { Children = { glow, hint, port, head, rail, grip } }; P = b.Win.Scene.Add(ZoneBoard.Round, body); P.Host!.AllowDrop = true; P.Host.Cursor = Cursors.Arrow;
 
         var h = P.Host; h.MouseEnter += (_, _) => Kit.Fade(arc, .75); h.MouseLeave += (_, _) => Kit.Fade(arc, 0);
         h.DragEnter += (_, e) => b.Hover(this, e); h.DragOver += (_, e) => b.Hover(this, e); h.DragLeave += (_, _) => b.Gone(); h.Drop += (_, e) => b.Receive(this, e);
@@ -307,7 +307,7 @@ public sealed class ZoneView
     {
         to = Math.Clamp(to, 0, Far); double track = Math.Max(Z.H - Zones.Head - 32, 1), size = Math.Max(track * Zones.Tall(Z) / Math.Max(Zones.Length(Z), 1), 22); rail.Visibility = Overflows ? Visibility.Visible : Visibility.Collapsed;
         if (Overflows) { thumb.Height = Math.Min(size, track); thumb.Margin = new Thickness(0, (track - thumb.Height) * to / Far, 0, 0); } if (Math.Abs(to - Offset) < .01) return false;
-        Offset = to; slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } }); return true;
+        Offset = to; Board.Win.Scene.Stir(ms); slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } }); return true;
     }
     /// <summary>Scrolls just far enough to show this icon.</summary>
     public void Reveal(ZoneItem i) { if (i.Y < Offset) Scroll(i.Y); else if (i.Y + Zones.CellH > Offset + Zones.Tall(Z)) Scroll(i.Y + Zones.CellH - Zones.Tall(Z)); }
@@ -357,7 +357,7 @@ public sealed class ZoneIcon : Btn
         GotKeyboardFocus += (_, _) => { if (InputManager.Current.MostRecentInputDevice is KeyboardDevice) View.Reveal(Item); };
     }
     public void Jump(Point p) { at = p; BeginAnimation(Canvas.LeftProperty, null); BeginAnimation(Canvas.TopProperty, null); Canvas.SetLeft(this, p.X); Canvas.SetTop(this, p.Y); }
-    public void Glide(Point p) { if (p == at) return; at = p; foreach (var (k, v) in new[] { (Canvas.LeftProperty, p.X), (Canvas.TopProperty, p.Y) }) BeginAnimation(k, new DoubleAnimation(v, TimeSpan.FromMilliseconds(260)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } }); }
+    public void Glide(Point p) { if (p == at) return; at = p; View.Board.Win.Scene.Stir(260); foreach (var (k, v) in new[] { (Canvas.LeftProperty, p.X), (Canvas.TopProperty, p.Y) }) BeginAnimation(k, new DoubleAnimation(v, TimeSpan.FromMilliseconds(260)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } }); }
     public void Menu()
     {
         var l = new List<(string, string, Action)> { ("window", "打开", () => Apps.Open(Item.Target)) }; var file = File.Exists(Item.Target) || Directory.Exists(Item.Target) ? Item.Target : File.Exists(Item.Exe) ? Item.Exe : null;

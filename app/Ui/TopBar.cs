@@ -12,29 +12,43 @@ public sealed class TopBar : SceneWindow
 {
     public const double Reserve = 48; const double Y = 7, Ht = 36;
     readonly Panel left, right; readonly Panel? mid; readonly Tile icon = new(20); readonly TextBlock title, cpu, down, date, time, batt; readonly Border battFill; readonly Icon wifi, speaker; readonly TextBlock loud; readonly Btn volume; readonly DispatcherTimer quiet = new() { Interval = TimeSpan.FromSeconds(1.4) }; int heard = -1, wheel; AppBar? bar;
-    TextBlock word = null!, modeName = null!; Icon modeIcon = null!; StackPanel drops = null!, full = null!; FrameworkElement mini = null!; GlassSlider dial = null!; Segment modes = null!; bool open; readonly DispatcherTimer hover = new(); DateTime clock;
+    TextBlock word = null!, modeName = null!; Icon modeIcon = null!; StackPanel drops = null!, full = null!; FrameworkElement mini = null!; Switch keep = null!; FrameworkElement amount = null!, docked = null!, lifted = null!; GlassSlider lift = null!; TextBlock height = null!, fromWhere = null!; readonly HashSet<FrameworkElement> extras = []; GlassSlider dial = null!; Segment modes = null!; bool open; readonly DispatcherTimer hover = new(); DateTime clock;
 
     public TopBar(Monitor m, Theme t) : base(m, t, Region(m, 0, 0, m.Width, m.Primary ? 190 : 66))
     {
         title = Kit.Text("桌面", 14, t.Ink, Kit.Mid); title.MaxWidth = 260;
         var name = new Btn(t, Kit.Line(icon, title.M(9)), ListWindows) { Height = 28, Padding = new Thickness(7, 0, 8, 0), Radius = 14 }.Name("打开的窗口"); Scene.Shadow = false;
-        left = Scene.Add(18, Cap(m.Primary ? Kit.Line(new Btn(t, Kit.Icon("drop", 20, t.Ink), () => App.MainMenu(false, Under(left!))) { Width = 32, Height = 28, Radius = 14 }.Name("水滴菜单：设置、退出", true), name) : name, m.Primary ? 5 : 8), .06);
+        var menu = new Btn(t, Kit.Icon("drop", 20, t.Ink), () => App.MainMenu(false, Under(left!))) { Width = 32, Height = 28, Radius = 14 }.Name("水滴菜单：设置、退出", true); left = Scene.Add(18, Cap(m.Primary ? Kit.Line(menu, name) : name, m.Primary ? 5 : 8), .06); if (m.Primary) Extra(left, 0, menu);
         cpu = Num("", 34); down = Num("", 66); time = Num("", double.NaN); date = Num("", double.NaN); Rows(time, 16, 17); Rows(date, 11, 12.5); batt = Num("", double.NaN); battFill = new Border { CornerRadius = new CornerRadius(1.5), Background = t.Ink, HorizontalAlignment = HorizontalAlignment.Left }; wifi = Kit.Icon("wifi", 20, t.Ink);
         var body = new Border { BorderBrush = t.Ink, BorderThickness = new Thickness(1.4), CornerRadius = new CornerRadius(4), Padding = new Thickness(1.4), Width = 24, Height = 12, Child = battFill, VerticalAlignment = VerticalAlignment.Center };
         var row = Kit.Line(); right = Scene.Add(18, Cap(row, 9), .06); void At(int lv, FrameworkElement e) => row.Children.Add(lv > 0 ? right.At(lv, e) : e);
-        if (m.Primary) { At(66, Stat("CPU", cpu)); At(46, Stat("下行", down)); At(0, Small("up", "后台应用和系统托盘", TrayMenu)); }
+        // What only the main monitor has. A slim desktop leaves it out.
+        void Extra(Panel p, int lv, FrameworkElement e) { extras.Add(p.At(lv, e)); p.Without = x => Store.S.Slim && extras.Contains(x); } void Only(int lv, FrameworkElement e) { Extra(right, lv, e); row.Children.Add(e); }
+        if (m.Primary) { Only(66, Stat("CPU", cpu)); Only(46, Stat("下行", down)); Only(0, Small("up", "后台应用和系统托盘", TrayMenu)); }
         var net = new Btn(t, Kit.Line(wifi), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }.Name("网络和快速设置", true); At(8, net);
         speaker = Kit.Icon("vol2", 20, t.Ink); loud = Num("", 36).M(4); loud.Visibility = Visibility.Collapsed; volume = new Btn(t, Kit.Line(speaker, loud), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }; At(8, new Grid { Children = { volume } });
         volume.MouseWheel += (_, e) => { e.Handled = true; Turn(e.Delta); }; volume.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; Sound.Mute(!Sound.Muted); } }; volume.MouseRightButtonUp += (_, e) => { e.Handled = true; VolumeMenu(); };
         // The number shows only while the volume is being changed, and does not leave from under the pointer.
         quiet.Tick += (_, _) => { if (volume.IsMouseOver) return; quiet.Stop(); loud.Visibility = Visibility.Collapsed; Arrange(); };
         var bt = new Btn(t, Kit.Line(body, right.At(30, batt.M(6))), () => Native.Chord(0x5B, 0x41)) { Height = 26, Padding = new Thickness(5, 0, 5, 0) }.Name("电池", true); if (SystemStats.Battery >= 0) At(0, bt);
-        if (m.Primary) At(0, Small("gear", "设置", () => App.ShowSettings(null, true))); var when = new Btn(t, Kit.Stack(time, date), () => Native.Chord(0x5B, 0x4E)) { Height = 32, Padding = new Thickness(7, 0, 7, 0) }.Name("日历和通知\n右键选择时间的显示方式", true); At(0, when); when.MouseRightButtonUp += (_, e) => { e.Handled = true; TimeMenu(when); };
-        if (m.Primary) { mid = Scene.Add(18, BuildMid(), .06); var h = mid.Host!; h.MouseEnter += (_, _) => Expect(true, 90); h.MouseLeave += (_, e) => { if (!dial.IsMouseCaptured) Expect(false, 420); }; h.MouseWheel += (_, e) => App.SetDetail(Store.S.Now.Detail + Math.Sign(e.Delta) * 4); hover.Tick += (_, _) => { hover.Stop(); if (open != want) { open = want; Kit.Fade(full, open ? 1 : 0, 200); Kit.Fade(mini, open ? 0 : 1, 160); full.IsHitTestVisible = open; mini.IsHitTestVisible = !open; Arrange(); } }; }
+        if (m.Primary) Only(0, Small("gear", "设置", () => App.ShowSettings(null, true))); var when = new Btn(t, Kit.Stack(time, date), () => Native.Chord(0x5B, 0x4E)) { Height = 32, Padding = new Thickness(7, 0, 7, 0) }.Name("日历和通知\n右键选择时间的显示方式", true); At(0, when); when.MouseRightButtonUp += (_, e) => { e.Handled = true; TimeMenu(when); };
+        if (m.Primary) { mid = Scene.Add(18, BuildMid(), .06); var h = mid.Host!; h.MouseEnter += (_, _) => Expect(true, 90); h.MouseRightButtonUp += (_, e) => { e.Handled = true; DockMenu(); }; h.MouseLeave += (_, e) => { if (!dial.IsMouseCaptured && !lift.IsMouseCaptured) Expect(false, 420); }; h.MouseWheel += (_, e) => { if (!Store.S.Slim) App.SetDetail(Store.S.Now.Detail + Math.Sign(e.Delta) * 4); }; hover.Tick += (_, _) => { hover.Stop(); if (open != want) { open = want; Kit.Fade(full, open ? 1 : 0, 200); Kit.Fade(mini, open ? 0 : 1, 160); full.IsHitTestVisible = open; mini.IsHitTestVisible = !open; Arrange(); } }; }
         MouseMove += (_, e) => { double x = GlassScene.LightX; Light(e, this); if (x != GlassScene.LightX) Scene.Redraw(); }; if (m.Primary) Scene.Extra = _ => { if (App.Desk is { } k) { k.Shade("left", left, 0, 0); k.Shade("right", right, 0, 0); k.Shade("mid", mid!, 0, 0); } return 0; };
         WinList.Changed += Caption; SystemStats.Tick += Tick; Apps.Loaded += Caption; Sound.Changed += Hear; Caption(); Tick(); Hear(); Arrange(); foreach (var p in Scene.Panels) p.Snap();
     }
     internal void DevOpen() => Expect(true, 10);
+    internal void DevPress(string v)
+    {
+        if (v == "away") Expect(false, 420); else if (v == "right") mid!.Host!.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right) { RoutedEvent = MouseRightButtonUpEvent });
+        else if (v.StartsWith("lift ")) { int n = int.Parse(v[5..]); lift.Value = n; App.SetSlimGap(n); height.Text = v[5..]; } else if (v == "keep") { keep.IsChecked = !keep.IsChecked; keep.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); } else modes.DevPick(v);
+    }
+    internal string DevMid() => $"middle {mid!.TW:F0}x{mid.TH:F0} open {open}, shows {modeName.Text}, slider {amount.IsVisible}, dock switch {docked.IsVisible} {keep.IsChecked}";
+    /// <summary>What happens to the Dock on a slim desktop. The choice is kept.</summary>
+    void DockMenu()
+    {
+        bool k = Store.S.SlimDock; void Keep(bool v) { App.SetSlimDock(v); App.Toast(v ? "已记住：精简时保留 Dock" : "已记住：精简时隐藏 Dock"); }
+        MenuWindow.Show(T, [(k ? "check" : "none", "精简时保留 Dock", () => Keep(true)), (k ? "none" : "check", "精简时隐藏 Dock", () => Keep(false))], false, Under(mid!), key: "slim");
+    }
     bool want; void Expect(bool v, int ms) { want = v; hover.Interval = TimeSpan.FromMilliseconds(ms); hover.Stop(); hover.Start(); }
     static Border Cap(FrameworkElement e, double pad) => new() { Height = Ht, Padding = new Thickness(pad, 0, pad, 0), Child = e };
     /// <summary>The time stands above the date, both centred, with lines close enough together to fit the bar.</summary>
@@ -47,15 +61,21 @@ public sealed class TopBar : SceneWindow
     {
         modeIcon = Kit.Icon("work", 20, T.Ink); modeName = Kit.Text("", 14, T.Ink, Kit.Mid); drops = Kit.Line(); for (int i = 0; i < 5; i++) drops.Children.Add(new Ellipse { Width = 6, Height = 6 }.M(i == 0 ? 0 : 3.5)); drops.VerticalAlignment = VerticalAlignment.Center;
         mini = new Border { Height = Ht, Padding = new Thickness(16, 0, 16, 0), Child = Kit.Line(modeIcon, modeName.M(9), drops.M(11)), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-        modes = new Segment(T, Modes.All.Select(m => (m.id, m.name, (string?)m.icon)), Store.S.Mode, App.SetMode); word = Kit.Text("", 14, T.Ink2); dial = new GlassSlider(T).Name("信息度"); dial.Moved += v => App.SetDetail((int)v); dial.LostMouseCapture += (_, _) => { if (!mid!.Host!.IsMouseOver) Expect(false, 420); };
-        full = Kit.Stack(modes, Kit.Row("*a", Kit.Text("信息度", 14, T.Ink, Kit.Mid), word).M(5, 14, 5, 8), dial.M(5, 0, 5)).M(18, 16, 18, 18); full.Width = 394; full.Opacity = 0; full.IsHitTestVisible = false; var g = new Grid(); g.Children.Add(mini); g.Children.Add(full); return g;
+        modes = new Segment(T, Modes.Choices.Select(m => (m.id, m.name, (string?)m.icon)), Modes.Current, App.SetMode); word = Kit.Text("", 14, T.Ink2); dial = new GlassSlider(T).Name("信息度"); dial.Moved += v => App.SetDetail((int)v); dial.LostMouseCapture += (_, _) => { if (!mid!.Host!.IsMouseOver) Expect(false, 420); };
+        amount = Kit.Stack(Kit.Row("*a", Kit.Text("信息度", 14, T.Ink, Kit.Mid), word).M(5, 14, 5, 8), dial.M(5, 0, 5)); keep = new Switch(T, Store.S.SlimDock, "精简时保留 Dock", App.SetSlimDock);
+        height = Kit.Text("", 14, T.Ink2); fromWhere = Kit.Text("", 14, T.Ink, Kit.Mid); lift = new GlassSlider(T) { Minimum = 10, Maximum = Dock.MaxFloat, Value = Store.S.SlimGap }.Name("Dock 的高度"); lift.Moved += v => { App.SetSlimGap((int)v); height.Text = $"{v:F0}"; }; lift.LostMouseCapture += (_, _) => { if (!mid!.Host!.IsMouseOver) Expect(false, 420); };
+        lifted = Kit.Stack(Kit.Row("*a", fromWhere, height).M(5, 12, 5, 8), lift.M(5, 0, 5));
+        docked = Kit.Stack(Kit.Row("*a", Kit.Stack(Kit.Text("保留 Dock", 14, T.Ink, Kit.Mid), Kit.Text("桌面空着时一直显示，有窗口时躲开，碰屏幕边缘唤出", 12, T.Ink2).M(0, 1)), keep).M(5, 14, 5), lifted); full = Kit.Stack(modes, amount, docked).M(18, 16, 18, 18); full.Width = 394; full.Opacity = 0; full.IsHitTestVisible = false; var g = new Grid(); g.Children.Add(mini); g.Children.Add(full); return g;
     }
     public void Arrange()
     {
-        int d = Store.S.Now.Detail; foreach (var p in new[] { left, right }) { p.Reveal(d); double w = p == right ? Dated() : p.Natural().Width; p.Target(p == left ? 18 : Mon.Width - 18 - w, Y, w, Ht); }
+        int d = Store.S.Now.Detail; bool few = mid != null && Store.S.Slim;
+        foreach (var p in new[] { left, right }) { p.Reveal(d); double w = p == right ? Dated() : p.Natural().Width; p.Target(p == left ? 18 : Mon.Width - 18 - w, Y, w, Ht); }
         if (mid != null)
         {
-            var m = Modes.Now; modeIcon.Kind = m.icon; modeName.Text = m.name; modes.Set(m.id); dial.Value = d; word.Text = Modes.Word(d); int[] at = [0, 20, 40, 60, 84]; for (int i = 0; i < 5; i++) ((Ellipse)drops.Children[i]).Fill = d >= at[i] ? T.Accent : T.Groove;
+            // On a slim desktop the capsule is only a small drop with the icon, and there is nothing for the slider to do.
+            modeName.Visibility = drops.Visibility = amount.Visibility = few ? Visibility.Collapsed : Visibility.Visible; docked.Visibility = few ? Visibility.Visible : Visibility.Collapsed; keep.Show(Store.S.SlimDock); lifted.Visibility = Store.S.SlimDock ? Visibility.Visible : Visibility.Collapsed; if (!lift.IsMouseCaptured) lift.Value = Store.S.SlimGap; height.Text = $"{Store.S.SlimGap}"; fromWhere.Text = Store.S.DockSide switch { "bottom" => "离屏幕底部的高度", "top" => "离顶栏的距离", _ => "离屏幕边缘的距离" }; ((Border)mini).Padding = new Thickness(few ? 8 : 16, 0, few ? 8 : 16, 0);
+            var m = Modes.Choices.First(x => x.id == Modes.Current); modeIcon.Kind = m.icon; modeName.Text = m.name; modes.Set(m.id); dial.Value = d; word.Text = Modes.Word(d); int[] at = [0, 20, 40, 60, 84]; for (int i = 0; i < 5; i++) ((Ellipse)drops.Children[i]).Fill = d >= at[i] ? T.Accent : T.Groove;
             mid.Natural(); mini.Measure(new Size(999, 99)); full.Measure(new Size(999, 999)); double w = open ? 430 : mini.DesiredSize.Width, h = open ? full.DesiredSize.Height : Ht; mid.R = open ? 27 : 18; mid.Target((Mon.Width - w) / 2, Y, w, h);
         }
         Scene.Retint(); Scene.Wake();
@@ -97,8 +117,8 @@ public sealed class TopBar : SceneWindow
     {
         MenuWindow.Show(T, [(Sound.Muted ? "vol2" : "mute", Sound.Muted ? "取消静音" : "静音", () => Sound.Mute(!Sound.Muted)), ("system", "音量合成器", () => Apps.Open("ms-settings:apps-volume")), ("gear", "声音设置", () => Apps.Open("ms-settings:sound"))], false, Below(volume), key: "volume");
     }
-    /// <summary>What used to sit in the notification area. The real one is one click further, for its own menus.</summary>
-    void TrayMenu() { if (!Shell.EndPeek()) MenuWindow.List(T, [.. TrayApps.Running().Take(18).Select(a => new MenuItem("", a.Name, () => TrayApps.Show(a), a)), new MenuItem("up", "显示系统托盘", Shell.Peek)], false, Under(right), key: "tray"); }
+    /// <summary>What used to sit in the notification area: a click opens the app, a right click the menu of its icon. The real area is one click further.</summary>
+    internal void TrayMenu() { if (!Shell.EndPeek()) MenuWindow.List(T, [.. TrayApps.Running().Take(18).Select(a => new MenuItem("", a.App.Name, () => TrayApps.Show(a.App), a.App, () => TrayApps.Menu(a))), new MenuItem("up", "显示系统托盘", Shell.Peek)], false, Under(right), key: "tray"); }
     internal void ListWindows()
     {
         var l = WinList.All.Take(14).ToList(); if (l.Count == 0) { App.Toast("没有打开的窗口"); return; } MenuWindow.List(T, l.Select(w => new MenuItem("window", w.Title, () => WinList.Activate(w.H), Dock.Entry(w))), false, Under(left), key: "windows");

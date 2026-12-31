@@ -32,6 +32,9 @@ public static unsafe class Native
     [DllImport("user32.dll")] public static extern bool GetWindowRect(nint h, out RECT r);
     [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint h);
+    [DllImport("kernel32.dll")] static extern bool HeapSetInformation(nint h, int kind, int[] v, nint size);
+    /// <summary>Hands memory that all heaps of this process only keep for later back to Windows.</summary>
+    public static void Trim() => HeapSetInformation(0, 3, [1, 0], 8);
     [DllImport("user32.dll")] public static extern void SwitchToThisWindow(nint h, bool alt);
     [DllImport("user32.dll")] public static extern nint GetAncestor(nint h, uint f);
     [DllImport("user32.dll")] public static extern nint GetWindow(nint h, uint c);
@@ -49,12 +52,33 @@ public static unsafe class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern nint RemoveProp(nint h, string name);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(nint h, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] public static extern nint WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    /// <summary>Whether a mouse button is down, whichever window it was pressed on.</summary>
+    public static bool Pressed => GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0 || GetAsyncKeyState(4) < 0;
     [DllImport("user32.dll")] public static extern uint GetDoubleClickTime();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string s);
     [DllImport("user32.dll")] public static extern bool RegisterShellHookWindow(nint h);
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(nint h, int id, uint mod, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(nint h, int id);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, nint x);
+    [DllImport("user32.dll")] public static extern int SetWindowRgn(nint h, nint rgn, bool redraw);
+    [StructLayout(LayoutKind.Sequential)] struct COMPOSITION { public int Attribute; public nint Data, Size; }
+    [DllImport("user32.dll")] static extern bool SetWindowCompositionAttribute(nint h, ref COMPOSITION d);
+    /// <summary>
+    /// Leaves a window out of desktop duplication only. Screenshots, and everything else that copies the screen another way, still show it, unlike
+    /// with SetWindowDisplayAffinity. Windows does not document this attribute (24, "excluded from DDA").
+    /// </summary>
+    public static bool Unseen(nint h, bool on) { int v = on ? 1 : 0; var d = new COMPOSITION { Attribute = 24, Data = (nint)(&v), Size = 4 }; return SetWindowCompositionAttribute(h, ref d); }
+    [DllImport("gdi32.dll")] static extern nint CreateRectRgn(int l, int t, int r, int b);
+    [DllImport("gdi32.dll")] static extern nint CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
+    [DllImport("gdi32.dll")] static extern int CombineRgn(nint to, nint a, nint b, int mode);
+    /// <summary>Cuts a window down to these areas. Outside them it neither shows nor takes clicks.</summary>
+    public static void Shape(nint h, IEnumerable<(RECT at, int round)> parts)
+    {
+        var all = CreateRectRgn(0, 0, 0, 0); foreach (var (r, k) in parts) { var one = k > 0 ? CreateRoundRectRgn(r.L, r.T, r.R + 1, r.B + 1, k * 2, k * 2) : CreateRectRgn(r.L, r.T, r.R, r.B); _ = CombineRgn(all, all, one, 2); DeleteObject(one); }
+        if (SetWindowRgn(h, all, false) == 0) DeleteObject(all);   // the system owns it from here on
+    }
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(nint h, int a, out int v, int size);
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetFrame(nint h, int a, out RECT v, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(nint h, int a, ref int v, int size);
@@ -96,6 +120,35 @@ public static unsafe class Native
             return true;
         }, 0);
         return list.OrderByDescending(m => m.Primary).ToList();
+    }
+
+    [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint f, out uint paths, out uint modes);
+    [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint f, ref uint paths, byte* p, ref uint modes, byte* m, nint topology);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(byte* request);
+    /// <summary>How bright ordinary white is on a monitor in HDR mode, as a multiple of 80 nits.</summary>
+    public static float White(string device)
+    {
+        const int Path = 72, Mode = 64; if (GetDisplayConfigBufferSizes(2, out var n, out var k) != 0) return 1; byte[] paths = new byte[n * Path + 1], modes = new byte[k * Mode + 1];
+        fixed (byte* p = paths, m = modes)
+        {
+            if (QueryDisplayConfig(2, ref n, p, ref k, m, 0) != 0) return 1; byte* name = stackalloc byte[84], level = stackalloc byte[24];
+            for (byte* a = p; a < p + n * Path; a += Path)
+            {
+                // Each request starts with its kind, its size, and the adapter and number of the source (at 0 in the path) or the target (at 20).
+                *(int*)name = 1; *(int*)(name + 4) = 84; *(long*)(name + 8) = *(long*)a; *(uint*)(name + 16) = *(uint*)(a + 8); if (DisplayConfigGetDeviceInfo(name) != 0 || new string((char*)(name + 20)) != device) continue;
+                *(int*)level = 11; *(int*)(level + 4) = 24; *(long*)(level + 8) = *(long*)(a + 20); *(uint*)(level + 16) = *(uint*)(a + 28); if (DisplayConfigGetDeviceInfo(level) == 0 && *(uint*)(level + 20) is > 0 and var v) return v / 1000f;
+            }
+        }
+        return 1;
+    }
+
+    [DllImport("kernel32.dll")] static extern nint CreateWaitableTimerExW(nint security, nint name, uint f, uint access);
+    [DllImport("kernel32.dll")] static extern bool SetWaitableTimer(nint h, in long due, int period, nint done, nint arg, bool resume);
+    /// <summary>A timer that is right to about half a millisecond. Ordinary waiting is up to 15 ms late, which halves a high frame rate.</summary>
+    public sealed class Alarm : WaitHandle
+    {
+        public Alarm() { var h = CreateWaitableTimerExW(0, 0, 2, 0x1F0003); if (h == 0) h = CreateWaitableTimerExW(0, 0, 0, 0x1F0003); SafeWaitHandle = new Microsoft.Win32.SafeHandles.SafeWaitHandle(h, true); }
+        public void Set(double ms) => SetWaitableTimer(SafeWaitHandle.DangerousGetHandle(), (long)(-ms * 10_000), 0, 0, 0, false);
     }
 
     // App bar and taskbar

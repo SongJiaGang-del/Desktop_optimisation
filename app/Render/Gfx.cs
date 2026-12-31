@@ -16,16 +16,20 @@ public static unsafe class Gfx
     public static IDirect3DDevice9Ex D9 = null!;
     static IDirect3D9Ex d9 = null!;
     static ID3D11VertexShader vs = null!;
-    static ID3D11PixelShader psGlass = null!, psCopy = null!;
+    static readonly string[] Pixel = ["PSTake", "PSProbe", "PSBlur", "PSMark", "PSShadow", "PSGlass", "PSClock"]; static readonly ID3D11PixelShader[] ps = new ID3D11PixelShader[7];
+    static ID3D11VertexShader vsMark = null!;
     static ID3D11SamplerState sampler = null!;
-    static ID3D11BlendState noBlend = null!;
-    static ID3D11Buffer copyCb = null!;
+    static ID3D11BlendState noBlend = null!, over = null!, most = null!;   // replace; lay on top; keep the stronger value
+    static ID3D11RasterizerState cutter = null!;
+    static ID3D11Buffer copyCb = null!, partCb = null!, markCb = null!;
     static ID3D11Fence fence = null!; static ID3D11DeviceContext4 ctx4 = null!; static ulong ticket; static readonly AutoResetEvent done = new(false);
     static readonly ID3D11RenderTargetView? None = null;
-    static byte[]? vsCode, glassCode, copyCode;
+    static readonly Dictionary<string, byte[]> code = [];
     public static int Generation { get; private set; }
 
-    [StructLayout(LayoutKind.Sequential)] struct CopyData { public float U, V, Du, Dv, Lod, A, B, C; }
+    [StructLayout(LayoutKind.Sequential)] struct CopyData { public float U, V, Du, Dv, Lod, Sigma, DirX, DirY; }
+    [StructLayout(LayoutKind.Sequential)] struct PartData { public int From, To; public float A, B; }
+    public const int MaxMarks = 512;
     [DllImport("user32.dll")] static extern nint GetDesktopWindow();
 
     public static void Init()
@@ -34,15 +38,14 @@ public static unsafe class Gfx
         D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport, [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out var dev, out _, out var ctx).CheckError();
         Dev = dev!; Ctx = ctx!;
         using (var mt = Ctx.QueryInterfaceOrNull<ID3D11Multithread>()) mt?.SetMultithreadProtected(true);
-        if (vsCode == null)
-        {
-            using var s = typeof(Gfx).Assembly.GetManifestResourceStream("Glass.hlsl")!; using var r = new StreamReader(s); var src = r.ReadToEnd();
-            vsCode = Compile(src, "VS", "vs_5_0"); glassCode = Compile(src, "PSGlass", "ps_5_0"); copyCode = Compile(src, "PSCopy", "ps_5_0");
-        }
-        vs = Dev.CreateVertexShader(vsCode); psGlass = Dev.CreatePixelShader(glassCode!); psCopy = Dev.CreatePixelShader(copyCode!);
+        using var s = typeof(Gfx).Assembly.GetManifestResourceStream("Glass.hlsl")!; using var r = new StreamReader(s); var src = r.ReadToEnd();
+        byte[] Code(string entry, string profile) => code.TryGetValue(entry, out var c) ? c : code[entry] = Compile(src, entry, profile);
+        vs = Dev.CreateVertexShader(Code("VS", "vs_5_0")); vsMark = Dev.CreateVertexShader(Code("VSMark", "vs_5_0")); for (int i = 0; i < ps.Length; i++) ps[i] = Dev.CreatePixelShader(Code(Pixel[i], "ps_5_0"));
         sampler = Dev.CreateSamplerState(new SamplerDescription(Filter.MinMagMipLinear, TextureAddressMode.Mirror));
-        noBlend = Dev.CreateBlendState(BlendDescription.Opaque);
-        copyCb = Dev.CreateBuffer(new BufferDescription((uint)sizeof(CopyData), BindFlags.ConstantBuffer));
+        noBlend = Dev.CreateBlendState(BlendDescription.Opaque); over = Dev.CreateBlendState(BlendDescription.AlphaBlend);
+        var max = new BlendDescription(Vortice.Direct3D11.Blend.One, Vortice.Direct3D11.Blend.One); max.RenderTarget[0].BlendOperation = max.RenderTarget[0].BlendOperationAlpha = Vortice.Direct3D11.BlendOperation.Max; most = Dev.CreateBlendState(max);
+        cutter = Dev.CreateRasterizerState(new RasterizerDescription(CullMode.None, Vortice.Direct3D11.FillMode.Solid) { ScissorEnable = true });
+        copyCb = Dev.CreateBuffer(new BufferDescription((uint)sizeof(CopyData), BindFlags.ConstantBuffer)); partCb = Dev.CreateBuffer(new BufferDescription((uint)sizeof(PartData), BindFlags.ConstantBuffer)); markCb = Dev.CreateBuffer(new BufferDescription(MaxMarks * 16, BindFlags.ConstantBuffer));
         using (var d5 = Dev.QueryInterface<ID3D11Device5>()) fence = d5.CreateFence(0, Vortice.Direct3D11.FenceFlags.None); ctx4 = Ctx.QueryInterface<ID3D11DeviceContext4>(); ticket = 0;
         d9 = Vortice.Direct3D9.D3D9.Direct3DCreate9Ex();
         var pp = new Vortice.Direct3D9.PresentParameters { Windowed = true, SwapEffect = Vortice.Direct3D9.SwapEffect.Discard, DeviceWindowHandle = GetDesktopWindow(), PresentationInterval = PresentInterval.Immediate, BackBufferWidth = 1, BackBufferHeight = 1, BackBufferFormat = Vortice.Direct3D9.Format.Unknown };
@@ -61,25 +64,42 @@ public static unsafe class Gfx
     }
     static uint GetHashCode2(this string s) { uint h = 2166136261; foreach (var c in s) h = (h ^ c) * 16777619; return h; }
 
-    static void Begin(ID3D11RenderTargetView rtv, int x, int y, int w, int h, ID3D11PixelShader ps)
+    static void Begin(ID3D11RenderTargetView rtv, int x, int y, int w, int h, int shader, ID3D11BlendState blend, bool list = true)
     {
-        Ctx.OMSetRenderTargets(rtv); Ctx.OMSetBlendState(noBlend); Ctx.RSSetViewport(x, y, w, h);
-        Ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList); Ctx.IASetInputLayout(null);
-        Ctx.VSSetShader(vs); Ctx.PSSetShader(ps); Ctx.PSSetSampler(0, sampler);
+        Ctx.OMSetRenderTargets(rtv); Ctx.OMSetBlendState(blend); Ctx.RSSetState(null); Ctx.RSSetViewport(x, y, w, h);
+        Ctx.IASetPrimitiveTopology(list ? PrimitiveTopology.TriangleList : PrimitiveTopology.TriangleStrip); Ctx.IASetInputLayout(null);
+        Ctx.VSSetShader(list ? vs : vsMark); Ctx.PSSetShader(ps[shader]); Ctx.PSSetSampler(0, sampler);
     }
-    /// <summary>Draws a region of a texture (given in 0..1) into a viewport of the target.</summary>
-    public static void Copy(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int x, int y, int w, int h, float u, float v, float uw, float vh, float lod)
+    static void Draw(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int x, int y, int w, int h, int shader, CopyData d)
     {
-        var d = new CopyData { Du = uw / w, Dv = vh / h, Lod = lod }; d.U = u - x * d.Du; d.V = v - y * d.Dv;
-        Ctx.UpdateSubresource(d, copyCb);
-        Begin(to, x, y, w, h, psCopy); Ctx.PSSetConstantBuffer(1, copyCb); Ctx.PSSetShaderResource(0, from);
+        Ctx.UpdateSubresource(d, copyCb); Begin(to, x, y, w, h, shader, noBlend); Ctx.PSSetConstantBuffer(1, copyCb); Ctx.PSSetShaderResource(0, from);
         Ctx.Draw(3, 0); Ctx.PSUnsetShaderResource(0); Ctx.OMSetRenderTargets(None!);
     }
-    public static void Glass(ID3D11RenderTargetView to, int w, int h, ID3D11Buffer cb, ID3D11ShaderResourceView bg, ID3D11ShaderResourceView? clock)
+    /// <summary>Copies a picture as it is on the screen into one that holds linear light, or a part of such a one (given in 0..1) back into screen values.</summary>
+    public static void Take(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int w, int h, float white) => Draw(from, to, 0, 0, w, h, 0, new CopyData { Du = 1f / w, Dv = 1f / h, Sigma = white });
+    public static void Probe(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int x, int y, int w, int h, float u, float v, float uw, float vh, float lod) => Draw(from, to, x, y, w, h, 1, new CopyData { Du = uw / w, Dv = vh / h, U = u - x * uw / w, V = v - y * vh / h, Lod = lod });
+    /// <param name="sigma">In pixels of the target.</param>
+    public static void Blur(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int w, int h, float lod, float sigma, bool down) => Draw(from, to, 0, 0, w, h, 2, new CopyData { Du = 1f / w, Dv = 1f / h, Lod = lod, Sigma = Math.Max(sigma, .3f), DirX = down ? 0 : 1f / w, DirY = down ? 1f / h : 0 });
+
+    /// <summary>Marks where there is text. <paramref name="to"/> is an eighth of the window's size.</summary>
+    public static void Text(ID3D11RenderTargetView to, int w, int h, ID3D11Buffer glass, float[] marks, int count)
     {
-        Begin(to, 0, 0, w, h, psGlass); Ctx.PSSetConstantBuffer(0, cb); Ctx.PSSetShaderResource(0, bg); if (clock != null) Ctx.PSSetShaderResource(1, clock);
-        Ctx.Draw(3, 0); Ctx.PSUnsetShaderResource(0); Ctx.OMSetRenderTargets(None!);
+        Ctx.ClearRenderTargetView(to, new Vortice.Mathematics.Color4(0, 0, 0, 0)); if (count == 0) return; fixed (float* p = marks) Ctx.UpdateSubresource(markCb, 0, null, (nint)p, 0, 0);
+        Begin(to, 0, 0, w, h, 3, most, false); Ctx.VSSetConstantBuffer(0, glass); Ctx.PSSetConstantBuffer(0, glass); Ctx.VSSetConstantBuffer(3, markCb); Ctx.DrawInstanced(4, (uint)count, 0, 0); Ctx.OMSetRenderTargets(None!);
     }
+    public readonly record struct Part(int From, int To, RECT Glass, RECT Shadow);
+    /// <summary>Draws the panels group by group, each only where it is.</summary>
+    public static void Glass(ID3D11RenderTargetView to, int w, int h, ID3D11Buffer cb, ID3D11ShaderResourceView bg, ID3D11ShaderResourceView soft, ID3D11ShaderResourceView text, List<Part> parts, ID3D11ShaderResourceView? clock, RECT clockAt)
+    {
+        Ctx.ClearRenderTargetView(to, new Vortice.Mathematics.Color4(0, 0, 0, 0)); Begin(to, 0, 0, w, h, 4, most); Ctx.RSSetState(cutter); Ctx.PSSetConstantBuffer(0, cb); Ctx.PSSetConstantBuffer(2, partCb);
+        void Each(bool shadow) { foreach (var p in parts) { var r = shadow ? p.Shadow : p.Glass; if (r.W <= 0 || r.H <= 0) continue; Ctx.UpdateSubresource(new PartData { From = p.From, To = p.To }, partCb); Ctx.RSSetScissorRect(r.L, r.T, r.W, r.H); Ctx.Draw(3, 0); } }
+        Each(true);
+        Ctx.OMSetBlendState(over); Ctx.PSSetShaderResource(0, bg); Ctx.PSSetShaderResource(2, soft); Ctx.PSSetShaderResource(3, text); Ctx.PSSetShader(ps[5]); Each(false);
+        if (clock != null && clockAt.W > 0 && clockAt.H > 0) { Ctx.PSSetShaderResource(1, clock); Ctx.PSSetShader(ps[6]); Ctx.RSSetScissorRect(clockAt.L, clockAt.T, clockAt.W, clockAt.H); Ctx.Draw(3, 0); }
+        Ctx.PSUnsetShaderResource(0); Ctx.PSUnsetShaderResource(2); Ctx.PSUnsetShaderResource(3); Ctx.RSSetState(null); Ctx.OMSetRenderTargets(None!);
+    }
+    /// <summary>Has the driver give up the memory it keeps for later. Every pass sets all it needs, so nothing is lost by clearing.</summary>
+    public static void Trim() { Ctx.ClearState(); Ctx.Flush(); using var d = Dev.QueryInterfaceOrNull<IDXGIDevice3>(); d?.Trim(); }
     /// <summary>Blocks without using the CPU until everything drawn so far is finished.</summary>
     public static void Finish()
     {

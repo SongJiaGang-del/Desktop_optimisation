@@ -12,18 +12,19 @@ public sealed class SettingsWindow : SceneWindow
 {
     const double Wd = 660, MaxH = 640; readonly Panel p; readonly ContentControl body = new() { Focusable = false }; readonly Segment tabs; string tab = "widgets"; TextBox? cityBox; StackPanel? cityHits; static Settings S => Store.S;
 
-    public SettingsWindow(Monitor m, Theme t) : base(m, t, Region(m, (m.Width - Wd) / 2 - 40, Math.Max((m.Height - MaxH) / 2 - 30, 60), Wd + 80, MaxH + 60), true, true)
+    public SettingsWindow(Monitor m, Theme t) : base(m, t, Region(m, (m.Width - Wd) / 2 - 40, Math.Max((m.Height - MaxH) / 2 - 30, 60) - Head + 22, Wd + 80, MaxH + 38 + Head), true, true)
     {
-        Topmost = false; Movable = true; LocationChanged += (_, _) => { if (Native.GetWindowRect(H, out var r)) Scene.MovedTo(r.L, r.T); }; tabs = new Segment(t, [("widgets", "组件", null), ("zones", "大文件夹", null), ("sources", "待办来源", null), ("look", "外观", null), ("dock", "Dock", null), ("perf", "性能", null), ("system", "系统", null)], tab, v => { tab = v; Fill(); }); var close = new Btn(t, Kit.Icon("close", 18, t.Ink), Dismiss) { Width = 34, Height = 34, Radius = 17 }.Name("关闭").M(10);
-        var scroll = new ScrollViewer { Content = body, MaxHeight = MaxH - 100, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false }.M(6, 14, 6, 2); var inner = Kit.Stack(Kit.Row("*a", tabs, close), scroll).M(18, 18, 18, 18); inner.Width = Wd - 36; p = Scene.Add(30, inner, .34); p.Origin = new Point(Wd / 2 + 40, 0);
+        Topmost = false; Movable = true; Scene.Deep = true; LocationChanged += (_, _) => { if (Native.GetWindowRect(H, out var r)) Scene.MovedTo(r.L, r.T); }; tabs = new Segment(t, [("widgets", "组件", null), ("zones", "大文件夹", null), ("sources", "待办来源", null), ("look", "外观", null), ("dock", "Dock", null), ("perf", "性能", null), ("system", "系统", null)], tab, v => { tab = v; Fill(); }); var close = new Btn(t, Kit.Icon("close", 18, t.Ink), Dismiss) { Width = 34, Height = 34, Radius = 17 }.Name("关闭").M(10);
+        var scroll = new ScrollViewer { Content = body, MaxHeight = MaxH - 100, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false }.M(6, 14, 6, 2); Kit.Glide(scroll); var inner = Kit.Stack(Kit.Row("*a", tabs, close), scroll).M(18, 18, 18, 18); inner.Width = Wd - 36; p = Scene.Add(30, inner, .34); p.Origin = new Point(Wd / 2 + 40, Head - 14);
         p.Host!.MouseLeftButtonDown += (_, e) => { if (e.GetPosition(p.Host).Y < 66 && e.OriginalSource is not TextBlock) try { DragMove(); } catch (InvalidOperationException) { } }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); }; Store.Changed += Sync; SystemStats.Tick += Power;
     }
-    bool ac = true; void Power() { if (IsVisible && ac != SystemStats.OnAc && tab == "perf") Fill(); }
-    string mode = "", style = ""; void Sync() { if (IsVisible && (mode != S.Mode || tab == "look" && style != S.TimeStyle || tab == "zones" || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
-    public void Open(string? t = null) { if (t != null) { tab = t; tabs.Set(t); } Fill(); if (!IsVisible) Show(); Scene.Paused = false; Scene.Wake(); Activate(); Native.SetForegroundWindow(H); }
-    public void Dismiss() { if (!IsVisible) return; p.On = false; p.W = p.H = 0; Hide(); Scene.Paused = true; }
-    void Fill() { mode = S.Mode; style = S.TimeStyle; ac = SystemStats.OnAc; body.Content = tab switch { "zones" => Folders(), "sources" => Sources(), "look" => Look(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
-    void Fit() { var z = p.Natural(); p.Target(40, 22, Wd, z.Height); Scene.Retint(); Scene.Wake(); }
+    bool ac = true; void Power() { if (Up && ac != SystemStats.OnAc && tab == "perf") Fill(); }
+    string mode = "", style = ""; void Sync() { if (Up && (mode != S.Mode || tab == "look" && style != S.TimeStyle || tab == "zones" || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
+    public void Prepare() { if (IsVisible) return; Fill(); Warm(p, () => { }); }
+    public void Open(string? t = null) { if (t != null) { tab = t; tabs.Set(t); } Fill(); Rise(); }
+    public void Dismiss() => Sink(p, new Point(Wd / 2 + 40, Head), () => { Hide(); Scene.Paused = true; });
+    void Fill() { mode = S.Mode; style = S.TimeStyle; ac = SystemStats.OnAc; body.Content = tab switch { "zones" => Folders(), "sources" => Sources(), "look" => Looks(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
+    void Fit() { var z = p.Natural(); p.Target(40, Head, Wd, z.Height); Scene.Retint(); Scene.Wake(); }
 
     // ---- Rows ----
     TextBlock Note(string s) { var t = Kit.Text(s, 13, T.Ink2).M(0, 0, 0, 8); t.TextWrapping = TextWrapping.Wrap; t.LineHeight = 20; return t; }
@@ -38,6 +39,7 @@ public sealed class SettingsWindow : SceneWindow
     StackPanel Items()
     {
         var s = Page(Note($"开关只影响当前的「{Modes.Now.name}」模式。锁定后，这个组件不再跟随信息度滑杆。"));
+        s.Children.Add(Set(Kit.Icon("slim", 21, T.Ink), "精简时保留 Dock", "「精简」模式只留一条短顶栏。打开后 Dock 浮在桌面上，有窗口时自动躲开。高度在顶部中间的面板里调", new Switch(T, S.SlimDock, "精简时保留 Dock", App.SetSlimDock)));
         foreach (var (id, name, icon) in Widget.Kinds)
         {
             bool l = S.Lock.ContainsKey(id); var bar = Bar(S.Level(id), 140, name + "的详细程度", v => { S.Lock[id] = v; Store.Touch(); }).M(14, 0, 16); bar.IsEnabled = l;
@@ -69,12 +71,15 @@ public sealed class SettingsWindow : SceneWindow
         foreach (var d in S.TodoFolders.ToList()) s.Children.Add(Set(Tile.Glyph(T, "files", 34), System.IO.Path.GetFileName(d.TrimEnd('\\')), d, new Btn(T, Kit.Text("移除", 13, T.Ink), () => { S.TodoFolders.Remove(d); Store.Touch(); Fill(); }) { Width = 64, Height = 31, Radius = 11, Rest = T.Fill }.Name("移除 " + d)));
         s.Children.Add(Set(Tile.Glyph(T, "plus", 34), "其他 Markdown 文件夹", "Typora、Logseq 等软件的笔记也可以这样加入", new Btn(T, Kit.Text("选择文件夹", 13, T.Ink), () => { var d = new Microsoft.Win32.OpenFolderDialog { Title = "选择存放笔记的文件夹" }; if (d.ShowDialog(this) == true && !S.TodoFolders.Contains(d.FolderName)) { S.TodoFolders.Add(d.FolderName); Store.Touch(); } Fill(); }) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("选择文件夹"))); return s;
     }
-    StackPanel Look() => Page(
-        Set(null, "通透度", "越高越能看清壁纸，文字不清楚时会自动加深", Bar(S.Clarity, 250, "通透度", v => { S.Clarity = v; Store.Touch(); })), Set(null, "边缘折射", "玻璃边缘弯曲背景的强度，轻量效果下不生效", Bar(S.Refract, 250, "边缘折射", v => { S.Refract = v; Store.Touch(); })),
-        Set(null, "明暗", "自动时，每块屏幕按自己的壁纸判断", new Segment(T, [("auto", "自动", null), ("light", "浅色", null), ("dark", "深色", null)], S.Tone, v => { S.Tone = v; Store.Touch(); }, 29) { Width = 250 }), Set(null, "顶栏时间", $"现在显示为 {TopBar.TimeSample(TopBar.TimeStyle)}，在时间上点右键也能切换", new Segment(T, TopBar.TimeStyles.Select(x => (x.id, x.name, (string?)null)), TopBar.TimeStyle, v => { S.TimeStyle = v; Store.Touch(); Fill(); }, 29) { Width = 320 }), Set(null, "强调色", "从当前壁纸里取色，换壁纸时跟着变", new Ellipse { Width = 28, Height = 28, Fill = T.Accent }));
+    StackPanel Looks() => Page(
+        Set(null, "质感", Droplet.Look.Now.Hint, new Segment(T, Droplet.Look.All.Select(l => (l.Id, l.Name, (string?)null)), Droplet.Look.Now.Id, v => { S.Look = v; Store.Touch(); Fill(); }, 29) { Width = 250 }),
+        Set(null, "浮在应用上方时", S.Behind == "real" ? "透出下面真实的窗口，使用电池时改为显示壁纸。截图里能看到顶栏和 Dock，少数录屏和远程控制软件看不到" : "始终显示壁纸，更省电。所有录屏和远程控制软件都能看到顶栏和 Dock", new Segment(T, [("real", "真实窗口", null), ("wall", "壁纸", null)], S.Behind == "real" ? "real" : "wall", v => { S.Behind = v; Store.Touch(); Fill(); }, 29) { Width = 250 }),
+        Set(null, "通透度", "越高越能看清后面的画面，文字不清楚时会自动调整", Bar(S.Clarity, 250, "通透度", v => { S.Clarity = v; Store.Touch(); })), Set(null, "边缘折射", "玻璃边缘弯曲背景的强度，轻量效果下不生效", Bar(S.Refract, 250, "边缘折射", v => { S.Refract = v; Store.Touch(); })),
+        Set(null, "明暗", "自动时，桌面按壁纸判断，顶栏和 Dock 按下面的画面判断", new Segment(T, [("auto", "自动", null), ("light", "浅色", null), ("dark", "深色", null)], S.Tone, v => { S.Tone = v; Store.Touch(); }, 29) { Width = 250 }), Set(null, "顶栏时间", $"现在显示为 {TopBar.TimeSample(TopBar.TimeStyle)}，在时间上点右键也能切换", new Segment(T, TopBar.TimeStyles.Select(x => (x.id, x.name, (string?)null)), TopBar.TimeStyle, v => { S.TimeStyle = v; Store.Touch(); Fill(); }, 29) { Width = 320 }), Set(null, "强调色", "从当前壁纸里取色，换壁纸时跟着变", new Ellipse { Width = 28, Height = 28, Fill = T.Accent }));
     StackPanel Perf()
     {
-        var s = Page(Note($"当前{(SystemStats.OnAc ? "已接通电源" : "正在使用电池")}，{(App.Full ? "使用完整效果" : "使用轻量效果")}。全屏游戏或视频时会自动隐藏并暂停。")); foreach (var (id, n, h) in new[] { ("auto", "自动平衡", "接通电源时用完整效果，使用电池时降为普通磨砂"), ("fx", "效果优先", "始终开启折射、色散和动态高光，更耗电"), ("lite", "轻量优先", "只保留磨砂和简短动画，占用最低") }) s.Children.Add(Choice(n, h, S.Perf == id, () => { S.Perf = id; Store.Touch(); Fill(); })); return s;
+        var s = Page(Note($"当前{(SystemStats.OnAc ? "已接通电源" : "正在使用电池")}，{(App.Full ? "使用完整效果" : "使用轻量效果")}。全屏游戏或视频时会自动隐藏并暂停。")); foreach (var (id, n, h) in new[] { ("auto", "自动平衡", "接通电源时用完整效果，使用电池时降为普通磨砂"), ("fx", "效果优先", "始终开启折射、色散和动态高光，更耗电"), ("lite", "轻量优先", "只保留磨砂和简短动画，占用最低") }) s.Children.Add(Choice(n, h, S.Perf == id, () => { S.Perf = id; Store.Touch(); Fill(); }));
+        s.Children.Add(Set(null, "玻璃后面的画面", "动态壁纸和窗口在玻璃里每秒更新多少次。越高越连贯，也越耗电，画面不动时不占用", new Segment(T, [("15", "15 次", null), ("30", "30 次", null), ("60", "60 次", null)], $"{(S.Rate <= 20 ? 15 : S.Rate <= 45 ? 30 : 60)}", v => { S.Rate = int.Parse(v); Store.Touch(); }, 29) { Width = 250 })); return s;
     }
     FrameworkElement Choice(string n, string h, bool on, Action a) { var dot = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), BorderBrush = on ? T.Accent : T.Ink2, BorderThickness = new Thickness(on ? 7 : 1.6) }; return new Btn(T, Set(dot, n, h), a) { HorizontalContentAlignment = HorizontalAlignment.Stretch, Radius = 12 }.Name(n + (on ? "，已选择" : "")); }
     /// <summary>A slider that says in plain words what its current position means.</summary>
@@ -88,6 +93,7 @@ public sealed class SettingsWindow : SceneWindow
         return Page(
             Set(null, "位置", "放在上方时，会排在顶栏下面", new Segment(T, [("top", "上", null), ("left", "左", null), ("bottom", "下", null), ("right", "右", null)], S.DockSide, v => { S.DockSide = v; Store.Touch(false); App.PlaceDock(); }, 29) { Width = 262 }),
             Set(null, "显示方式", "避让：窗口盖到它时滑走，鼠标在屏幕边缘停一下再出现", new Segment(T, [("dodge", "避让", null), ("always", "常驻", null), ("auto", "自动隐藏", null)], S.DockHide, v => { S.DockHide = v; Store.Touch(false); App.DockResized(); Fill(); }, 29) { Width = 262 }),
+            Set(null, "副屏也显示 Dock", App.Mons.Count > 1 ? "每块屏幕各有一个，效果和主屏一样，各自躲开自己屏幕上的窗口" : "接上其他屏幕后生效，效果和主屏一样", new Switch(T, S.DockAll, "副屏也显示 Dock", v => { S.DockAll = v; Store.Touch(false); App.PlaceDock(); })),
             Set(null, "离屏幕边缘的距离", stay ? "常驻时固定在默认位置，不能调整" : "只能在一定范围内调整，避免离边缘太远", gap),
             Tuned("唤出灵敏度", stay ? "常驻时一直显示，不需要唤出" : "鼠标在屏幕边缘停多久才出现，太快容易误触", S.DockCall, !stay, v => S.DockCall = v, () => $"停 {Dock.CallMs / 1000:F2} 秒"),
             Tuned("避让灵敏度", S.DockHide == "dodge" ? "窗口靠多近时让开" : "只在「避让」时生效", S.DockShy, S.DockHide == "dodge", v => S.DockShy = v, () => Dock.ShyBy is var d && d > .5 ? $"相距 {d:F0} 时" : d < -.5 ? $"盖住 {-d:F0} 时" : "碰到时"),
@@ -98,7 +104,7 @@ public sealed class SettingsWindow : SceneWindow
     {
         var s = Page(Note("这些改动都能随时还原，不修改系统文件。程序退出或意外关闭时，任务栏和图标会自动恢复。"),
             Set(null, "隐藏 Windows 任务栏", "用顶栏和 Dock 代替，托盘图标在顶栏的箭头里", new Switch(T, S.HideTaskbar, "隐藏 Windows 任务栏", v => { S.HideTaskbar = v; Store.Touch(false); Shell.Apply(); })), Set(null, "隐藏桌面图标", "文件不会移动，可以从 Dock 的文件夹图标或搜索里打开", new Switch(T, S.HideIcons, "隐藏桌面图标", v => { S.HideIcons = v; Store.Touch(false); Shell.Apply(); })),
-            Set(null, "搜索快捷键", S.Hotkey == "Off" ? "所有快捷键都已关闭，搜索在 Dock 最左边" : App.HotkeyOk ? "Ctrl+Alt+1、2、3 可以切换场景模式" : "已被其他软件占用，请换一个", new Segment(T, App.HotkeyChoices.Select(k => (k.key, k.key == "Off" ? "关闭" : k.key.Replace("Space", "空格"), (string?)null)), S.Hotkey, v => { S.Hotkey = v; Store.Touch(false); App.Hotkeys(); Fill(); }, 29) { Width = 392 }),
+            Set(null, "搜索快捷键", S.Hotkey == "Off" ? "所有快捷键都已关闭，搜索在 Dock 最左边" : App.HotkeyOk ? "Ctrl+Alt+1、2、3、4 可以切换工作、专注、娱乐、精简" : "已被其他软件占用，请换一个", new Segment(T, App.HotkeyChoices.Select(k => (k.key, k.key == "Off" ? "关闭" : k.key.Replace("Space", "空格"), (string?)null)), S.Hotkey, v => { S.Hotkey = v; Store.Touch(false); App.Hotkeys(); Fill(); }, 29) { Width = 392 }),
             Set(null, "开机自动启动", null, new Switch(T, Autostart.On, "开机自动启动", v => { try { Autostart.Set(v); } catch (Exception e) { Log.Write("autostart", e); App.Toast("没能修改开机启动，可能被安全软件拦住了"); Fill(); } })));
         s.Children.Add(Set(null, "还原并退出", "恢复 Windows 原来的任务栏和桌面图标", new Btn(T, Kit.Text("还原并退出", 13, T.Ink), App.Exit) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("还原并退出"))); return s;
     }
