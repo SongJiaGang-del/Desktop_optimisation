@@ -2,6 +2,8 @@
 
 Windows 11 桌面美化程序。用顶栏、Dock 和桌面组件替换任务栏和桌面图标，外观是会折射背景的通透玻璃。不修改系统文件，可以一键还原。
 
+![水滴桌面：顶栏、Dock、时间、天气、待办、大文件夹、音乐和系统状态](docs/images/desktop.jpg)
+
 当前版本 0.10.1，[下载安装包](https://github.com/SongJiaGang-del/Desktop_optimisation/releases/latest)。
 
 ## 功能
@@ -17,6 +19,26 @@ Windows 11 桌面美化程序。用顶栏、Dock 和桌面组件替换任务栏�
 - **统一搜索**：找应用和文件、算数，支持拼音首字母。文件搜索依赖 [Everything](https://www.voidtools.com/)。
 - **通透玻璃**：实时折射壁纸画面，支持 Wallpaper Engine 动态壁纸。顶栏、Dock、搜索和菜单透出下面真实的窗口。有通透、厚重、磨砂三种质感，明暗随背景自动调整。
 - **不打扰**：全屏游戏或视频时自动隐藏并暂停，用电池时自动降低效果。
+
+## 截图
+
+同一个桌面，信息度从少到多，调到最高就是最上面那张：
+
+| 少量 | 适中 |
+| --- | --- |
+| ![信息度调低，只剩时间、当前天气和下一件待办](docs/images/detail-low.jpg) | ![信息度适中，加上待办清单、音乐和系统状态](docs/images/detail-medium.jpg) |
+
+| 统一搜索 | 外观设置 |
+| --- | --- |
+| ![搜索「计算」，列出应用、文件和文件夹](docs/images/search.jpg) | ![设置里的外观页，可以调质感、通透度和边缘折射](docs/images/settings.jpg) |
+
+玻璃的三种质感：
+
+| 通透 | 厚重 | 磨砂 |
+| --- | --- | --- |
+| ![通透质感](docs/images/glass-clear.jpg) | ![厚重质感](docs/images/glass-thick.jpg) | ![磨砂质感](docs/images/glass-frost.jpg) |
+
+截图里的壁纸、待办、音乐、文件和内存占用列表都是示例内容。
 
 ## 安装
 
@@ -79,6 +101,7 @@ powershell -ExecutionPolicy Bypass -File installer/build.ps1
 | `app/Services` | 应用列表、搜索、媒体、天气、待办、任务栏处理 |
 | `app/Ui` | 顶栏、Dock、桌面组件、搜索和设置窗口 |
 | `installer` | 安装和卸载程序，以及打包脚本 |
+| `docs/images` | README 里的截图 |
 | `design` | 早期的网页设计稿源码 |
 | `需求.md` | 需求决定、已验证的内容和未完成的部分 |
 
