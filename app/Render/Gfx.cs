@@ -70,16 +70,17 @@ public static unsafe class Gfx
         Ctx.IASetPrimitiveTopology(list ? PrimitiveTopology.TriangleList : PrimitiveTopology.TriangleStrip); Ctx.IASetInputLayout(null);
         Ctx.VSSetShader(list ? vs : vsMark); Ctx.PSSetShader(ps[shader]); Ctx.PSSetSampler(0, sampler);
     }
-    static void Draw(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int x, int y, int w, int h, int shader, CopyData d)
+    /// <param name="only">The parts of the target to draw, in its pixels. Null: all of it.</param>
+    static void Draw(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int x, int y, int w, int h, int shader, CopyData d, IEnumerable<RECT>? only = null)
     {
         Ctx.UpdateSubresource(d, copyCb); Begin(to, x, y, w, h, shader, noBlend); Ctx.PSSetConstantBuffer(1, copyCb); Ctx.PSSetShaderResource(0, from);
-        Ctx.Draw(3, 0); Ctx.PSUnsetShaderResource(0); Ctx.OMSetRenderTargets(None!);
+        if (only == null) Ctx.Draw(3, 0); else { Ctx.RSSetState(cutter); foreach (var r in only) { Ctx.RSSetScissorRect(r.L, r.T, r.W, r.H); Ctx.Draw(3, 0); } Ctx.RSSetState(null); } Ctx.PSUnsetShaderResource(0); Ctx.OMSetRenderTargets(None!);
     }
     /// <summary>Copies a picture as it is on the screen into one that holds linear light, or a part of such a one (given in 0..1) back into screen values.</summary>
-    public static void Take(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int w, int h, float white) => Draw(from, to, 0, 0, w, h, 0, new CopyData { Du = 1f / w, Dv = 1f / h, Sigma = white });
+    public static void Take(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int w, int h, float white, IEnumerable<RECT>? only = null) => Draw(from, to, 0, 0, w, h, 0, new CopyData { Du = 1f / w, Dv = 1f / h, Sigma = white }, only);
     public static void Probe(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int x, int y, int w, int h, float u, float v, float uw, float vh, float lod) => Draw(from, to, x, y, w, h, 1, new CopyData { Du = uw / w, Dv = vh / h, U = u - x * uw / w, V = v - y * vh / h, Lod = lod });
     /// <param name="sigma">In pixels of the target.</param>
-    public static void Blur(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int w, int h, float lod, float sigma, bool down) => Draw(from, to, 0, 0, w, h, 2, new CopyData { Du = 1f / w, Dv = 1f / h, Lod = lod, Sigma = Math.Max(sigma, .3f), DirX = down ? 0 : 1f / w, DirY = down ? 1f / h : 0 });
+    public static void Blur(ID3D11ShaderResourceView from, ID3D11RenderTargetView to, int w, int h, float lod, float sigma, bool down, IEnumerable<RECT>? only = null) => Draw(from, to, 0, 0, w, h, 2, new CopyData { Du = 1f / w, Dv = 1f / h, Lod = lod, Sigma = Math.Max(sigma, .3f), DirX = down ? 0 : 1f / w, DirY = down ? 1f / h : 0 }, only);
 
     /// <summary>Marks where there is text. <paramref name="to"/> is an eighth of the window's size.</summary>
     public static void Text(ID3D11RenderTargetView to, int w, int h, ID3D11Buffer glass, float[] marks, int count)
