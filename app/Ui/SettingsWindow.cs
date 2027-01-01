@@ -19,11 +19,11 @@ public sealed class SettingsWindow : SceneWindow
         p.Host!.MouseLeftButtonDown += (_, e) => { if (e.GetPosition(p.Host).Y < 66 && e.OriginalSource is not TextBlock) try { DragMove(); } catch (InvalidOperationException) { } }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); }; Store.Changed += Sync; SystemStats.Tick += Power;
     }
     bool ac = true; void Power() { if (Up && ac != SystemStats.OnAc && tab == "perf") Fill(); }
-    string mode = "", style = ""; void Sync() { if (Up && (mode != S.Mode || tab == "look" && style != S.TimeStyle || tab == "zones" || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
+    string mode = "", style = ""; static string Chosen => $"{S.TimeStyle} {S.Percent}"; void Sync() { if (Up && (mode != Modes.Current || tab == "look" && style != Chosen || tab == "zones" || tab == "widgets" && !typing && !sliding)) Fill(); } bool typing => cityBox?.IsKeyboardFocused == true; bool sliding;
     public void Prepare() { if (IsVisible) return; Fill(); Warm(p, () => { }); }
     public void Open(string? t = null) { if (t != null) { tab = t; tabs.Set(t); } Fill(); Rise(); }
     public void Dismiss() => Sink(p, new Point(Wd / 2 + 40, Head), () => { Hide(); Scene.Paused = true; });
-    void Fill() { mode = S.Mode; style = S.TimeStyle; ac = SystemStats.OnAc; body.Content = tab switch { "zones" => Folders(), "sources" => Sources(), "look" => Looks(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
+    void Fill() { mode = Modes.Current; style = Chosen; ac = SystemStats.OnAc; body.Content = tab switch { "zones" => Folders(), "sources" => Sources(), "look" => Looks(), "dock" => DockPage(), "perf" => Perf(), "system" => Sys(), _ => Items() }; Fit(); }
     void Fit() { var z = p.Natural(); p.Target(40, Head, Wd, z.Height); Scene.Retint(); Scene.Wake(); }
 
     // ---- Rows ----
@@ -40,15 +40,19 @@ public sealed class SettingsWindow : SceneWindow
     {
         var s = Page(Note($"开关只影响当前的「{Modes.Now.name}」模式。锁定后，这个组件不再跟随信息度滑杆。"));
         s.Children.Add(Set(Kit.Icon("slim", 21, T.Ink), "精简时保留 Dock", "「精简」模式只留一条短顶栏。打开后 Dock 浮在桌面上，有窗口时自动躲开。高度在顶部中间的面板里调", new Switch(T, S.SlimDock, "精简时保留 Dock", App.SetSlimDock)));
+        if (S.Slim) s.Children.Add(Set(Kit.Icon("clock", 21, T.Ink), "时间和日期", "其他模式里一直显示", new Switch(T, S.Clock, "时间和日期", v => { S.Now.On["clock"] = v; Store.Touch(); })));
         foreach (var (id, name, icon) in Widget.Kinds)
         {
             bool l = S.Lock.ContainsKey(id); var bar = Bar(S.Level(id), 140, name + "的详细程度", v => { S.Lock[id] = v; Store.Touch(); }).M(14, 0, 16); bar.IsEnabled = l;
             var lk = new Btn(T, Kit.Line(Kit.Icon(l ? "lock" : "unlock", 16, l ? T.OnAccent : T.Ink).M(0, 0, 6), Kit.Text(l ? "已锁定" : "跟随滑杆", 13, l ? T.OnAccent : T.Ink)), () => { if (l) S.Lock.Remove(id); else S.Lock[id] = S.Now.Detail; Store.Touch(); }) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill, Selected = l, SelectedFill = T.Accent }.Name(name + (l ? "：取消锁定" : "：锁定详细程度"));
             s.Children.Add(Set(Kit.Icon(icon, 21, T.Ink), name, null, lk, bar, new Switch(T, S.Now.On.GetValueOrDefault(id), name, v => { S.Now.On[id] = v; Store.Touch(); })));
         }
+        s.Children.Add(Ways());
         var f = Input.Make(T, "输入城市名，按 Enter 查找", 14, out var box); cityBox = box; cityHits = new StackPanel(); box.KeyDown += (_, e) => { if (e.Key == Key.Enter) FindCity(box.Text.Trim()); }; var wrap = new Border { Width = 260, Height = 36, CornerRadius = new CornerRadius(12), Background = T.Fill, Padding = new Thickness(11, 0, 11, 0), Child = f };
         s.Children.Add(Set(null, "天气城市", S.City == null ? "还没有选择。天气数据来自 Open-Meteo，只会发送你选择的城市" : $"当前：{S.City.Name}。天气数据来自 Open-Meteo", wrap)); s.Children.Add(cityHits); return s;
     }
+    /// <summary>What becomes of the large folders in this mode.</summary>
+    FrameworkElement Ways() => Set(Kit.Icon("grid", 21, T.Ink), "大文件夹", Zones.Ways.First(w => w.id == S.Now.Folders).hint, new Segment(T, Zones.Ways.Select(w => (w.id, w.name, (string?)null)), S.Now.Folders, App.SetFolders, 29) { Width = 336 });
     async void FindCity(string q)
     {
         if (q == "" || cityHits is not { } h) return; h.Children.Clear(); h.Children.Add(Kit.Text("正在查找…", 13, T.Ink2).M(0, 4)); Fit();
@@ -59,7 +63,7 @@ public sealed class SettingsWindow : SceneWindow
     StackPanel Folders()
     {
         Btn Act(string text, string name, Action a, double w = 64) => new Btn(T, Kit.Text(text, 13, T.Ink), a) { Width = w, Height = 31, Radius = 11, Rest = T.Fill }.Name(name);
-        var s = Page(Note($"大文件夹放在桌面上，可以装应用、文件夹和文件，位置随意拖动。里面放的只是入口，文件本身不会移动。开关只影响当前的「{Modes.Now.name}」模式。"));
+        var s = Page(Note($"大文件夹放在桌面上，可以装应用、文件夹和文件，位置随意拖动。里面放的只是入口，文件本身不会移动。开关和显示方式只影响当前的「{Modes.Now.name}」模式。")); if (S.Zones.Count > 0) s.Children.Add(Ways());
         foreach (var z in S.Zones) s.Children.Add(Set(Tile.Glyph(T, "grid", 34), z.Name, z.Items.Count == 0 ? "还是空的" : $"{z.Items.Count} 项", Act("添加", $"往「{z.Name}」里添加", () => App.PickFor(z)), Act("删除", $"删除「{z.Name}」", () => Zones.AskRemove(T, z)).M(8, 0, 16), new Switch(T, S.Now.On.GetValueOrDefault(z.Key, true), z.Name, v => { S.Now.On[z.Key] = v; Store.Touch(); })));
         s.Children.Add(Set(Tile.Glyph(T, "plus", 34), "新建大文件夹", "也可以在桌面空白处点右键", Act("新建", "新建大文件夹", () => { if (App.Desk?.Zones.New(rename: false) is { } z) App.Toast($"「{z.Name}」已放到桌面上，双击名称可以改名"); }))); return s;
     }
@@ -71,11 +75,11 @@ public sealed class SettingsWindow : SceneWindow
         foreach (var d in S.TodoFolders.ToList()) s.Children.Add(Set(Tile.Glyph(T, "files", 34), System.IO.Path.GetFileName(d.TrimEnd('\\')), d, new Btn(T, Kit.Text("移除", 13, T.Ink), () => { S.TodoFolders.Remove(d); Store.Touch(); Fill(); }) { Width = 64, Height = 31, Radius = 11, Rest = T.Fill }.Name("移除 " + d)));
         s.Children.Add(Set(Tile.Glyph(T, "plus", 34), "其他 Markdown 文件夹", "Typora、Logseq 等软件的笔记也可以这样加入", new Btn(T, Kit.Text("选择文件夹", 13, T.Ink), () => { var d = new Microsoft.Win32.OpenFolderDialog { Title = "选择存放笔记的文件夹" }; if (d.ShowDialog(this) == true && !S.TodoFolders.Contains(d.FolderName)) { S.TodoFolders.Add(d.FolderName); Store.Touch(); } Fill(); }) { Width = 104, Height = 31, Radius = 11, Rest = T.Fill }.Name("选择文件夹"))); return s;
     }
-    StackPanel Looks() => Page(
+    StackPanel Looks() => Page([
         Set(null, "质感", Droplet.Look.Now.Hint, new Segment(T, Droplet.Look.All.Select(l => (l.Id, l.Name, (string?)null)), Droplet.Look.Now.Id, v => { S.Look = v; Store.Touch(); Fill(); }, 29) { Width = 250 }),
         Set(null, "浮在应用上方时", S.Behind == "real" ? "透出下面真实的窗口，使用电池时改为显示壁纸。截图里能看到顶栏和 Dock，少数录屏和远程控制软件看不到" : "始终显示壁纸，更省电。所有录屏和远程控制软件都能看到顶栏和 Dock", new Segment(T, [("real", "真实窗口", null), ("wall", "壁纸", null)], S.Behind == "real" ? "real" : "wall", v => { S.Behind = v; Store.Touch(); Fill(); }, 29) { Width = 250 }),
         Set(null, "通透度", "越高越能看清后面的画面，文字不清楚时会自动调整", Bar(S.Clarity, 250, "通透度", v => { S.Clarity = v; Store.Touch(); })), Set(null, "边缘折射", "玻璃边缘弯曲背景的强度，轻量效果下不生效", Bar(S.Refract, 250, "边缘折射", v => { S.Refract = v; Store.Touch(); })),
-        Set(null, "明暗", "自动时，桌面按壁纸判断，顶栏和 Dock 按下面的画面判断", new Segment(T, [("auto", "自动", null), ("light", "浅色", null), ("dark", "深色", null)], S.Tone, v => { S.Tone = v; Store.Touch(); }, 29) { Width = 250 }), Set(null, "顶栏时间", $"现在显示为 {TopBar.TimeSample(TopBar.TimeStyle)}，在时间上点右键也能切换", new Segment(T, TopBar.TimeStyles.Select(x => (x.id, x.name, (string?)null)), TopBar.TimeStyle, v => { S.TimeStyle = v; Store.Touch(); Fill(); }, 29) { Width = 320 }), Set(null, "强调色", "从当前壁纸里取色，换壁纸时跟着变", new Ellipse { Width = 28, Height = 28, Fill = T.Accent }));
+        Set(null, "明暗", "自动时，桌面按壁纸判断，顶栏和 Dock 按下面的画面判断", new Segment(T, [("auto", "自动", null), ("light", "浅色", null), ("dark", "深色", null)], S.Tone, v => { S.Tone = v; Store.Touch(); }, 29) { Width = 250 }), Set(null, "顶栏时间", $"现在显示为 {TopBar.TimeSample(TopBar.TimeStyle)}，在时间上点右键也能切换", new Segment(T, TopBar.TimeStyles.Select(x => (x.id, x.name, (string?)null)), TopBar.TimeStyle, v => { S.TimeStyle = v; Store.Touch(); Fill(); }, 29) { Width = 320 }), .. SystemStats.Battery < 0 ? [] : new[] { Set(null, "电量百分比", "关掉后顶栏只留电池图标。信息度低于 30 时也只有图标", new Switch(T, S.Percent, "电量百分比", v => { S.Percent = v; Store.Touch(); })) }, Set(null, "强调色", "从当前壁纸里取色，换壁纸时跟着变", new Ellipse { Width = 28, Height = 28, Fill = T.Accent })]);
     StackPanel Perf()
     {
         var s = Page(Note($"当前{(SystemStats.OnAc ? "已接通电源" : "正在使用电池")}，{(App.Full ? "使用完整效果" : "使用轻量效果")}。全屏游戏或视频时会自动隐藏并暂停。")); foreach (var (id, n, h) in new[] { ("auto", "自动平衡", "接通电源时用完整效果，使用电池时降为普通磨砂"), ("fx", "效果优先", "始终开启折射、色散和动态高光，更耗电"), ("lite", "轻量优先", "只保留磨砂和简短动画，占用最低") }) s.Children.Add(Choice(n, h, S.Perf == id, () => { S.Perf = id; Store.Touch(); Fill(); }));

@@ -16,6 +16,12 @@ namespace Droplet;
 public static class Zones
 {
     public const int Max = 12;
+    /// <summary>What can become of them, chosen for each mode.</summary>
+    public static readonly (string id, string name, string hint)[] Ways =
+    [
+        ("show", "一直显示", "放在桌面上，可以拖动图标、调整大小"), ("auto", "自动隐藏", "平时收起，鼠标移到它原来的位置就浮现，移开后收回"),
+        ("top", "收到顶部", "变成顶栏里的小图标，点一下展开，窗口最大化时也能用"), ("none", "不显示", "只是不显示，里面的东西都还在"),
+    ];
     public const double CellW = 84, CellH = 88, Pad = 16, Head = 48, Foot = 14, Gap = 14;
     public const double MinW = Pad * 2 + CellW * 2, MinH = Head + CellH + Foot, NewW = Pad * 2 + CellW * 4, NewH = Head + CellH * 2 + Foot;
     const double Slack = 6;                       // icons may stand this much closer than their full cells
@@ -46,7 +52,7 @@ public static class Zones
     public static double Snap(double v, IEnumerable<double> lines, double reach) => lines.Where(l => Math.Abs(l - v) <= reach).OrderBy(l => Math.Abs(l - v)).Cast<double?>().FirstOrDefault() ?? v;
 
     /// <summary>The order the icons are read in: row by row.</summary>
-    static List<ZoneItem> Read(IEnumerable<ZoneItem> l) => l.OrderBy(i => Math.Round(i.Y / CellH)).ThenBy(i => i.X).ToList();
+    public static List<ZoneItem> Read(IEnumerable<ZoneItem> l) => l.OrderBy(i => Math.Round(i.Y / CellH)).ThenBy(i => i.X).ToList();
     /// <summary>The place after this one: to the right, or at the start of the next row.</summary>
     public static Point Next(Zone z, Point p) => p.X + CellW * 2 <= Wide(z) + 1 ? new(p.X + CellW, p.Y) : new(0, p.Y + CellH);
 
@@ -117,26 +123,39 @@ public sealed class ZoneBoard
     public readonly DesktopLayer Win; readonly List<ZoneView> views = []; ZoneView? active; bool sizing; Rect clock; static Settings S => Store.S;
     static ZoneIcon? held, ghost; static Vector grab; static Point last; static ZoneView? shown, over; static ZoneBoard? under; static readonly DispatcherTimer edge = Scroller();
     static DispatcherTimer Scroller() { var t = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) }; t.Tick += (_, _) => { if (over != null && held != null && Edge(over, last, 6)) over.Board.Carry(last); }; return t; }
-    public ZoneBoard(DesktopLayer w) { Win = w; w.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && held != null) { Cancel(); e.Handled = true; } }; }
+    readonly DispatcherTimer watch = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
+    public ZoneBoard(DesktopLayer w) { Win = w; watch.Tick += (_, _) => Watch(); w.Closed += (_, _) => watch.Stop(); w.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && held != null) { Cancel(); e.Handled = true; } }; }
     bool Here(Zone z) => App.Home(z.Screen) == Win.Mon;
 
     /// <summary>The part of the screen a folder may use.</summary>
     Rect Room { get { double l = 10 + Dock.Room("left", Win.Mon), t = TopBar.Reserve + 6 + Dock.Room("top", Win.Mon); return new Rect(l, t, Math.Max(Win.Mon.Width - l - 10 - Dock.Room("right", Win.Mon), 300), Math.Max(Win.Mon.Height - t - 10 - Dock.Room("bottom", Win.Mon), 300)); } }
     /// <summary>What the widgets have to keep clear of.</summary>
-    public List<Rect> Taken => views.Where(v => v.P.On).Select(v => v.Box).ToList();
+    public List<Rect> Taken => views.Where(v => v.Placed).Select(v => v.Box).ToList();
+
+    // ---- Folders that only come out under the pointer ----
+    static bool Shy => S.Now.Folders == "auto";
+    /// <summary>Brings a folder out. Its place was kept free, so nothing else moves.</summary>
+    public void Open(ZoneView v) { if (!Shy || v.Out || !v.Placed) return; v.Out = true; v.Away = 0; Win.Arrange(); watch.Start(); }
+    /// <summary>Takes it back once the pointer has been somewhere else for a moment, unless the user is still busy with it. Runs only while one is out.</summary>
+    void Watch()
+    {
+        var l = views.Where(v => v.Out).ToList(); if (!Shy || l.Count == 0) { foreach (var v in l) v.Out = false; watch.Stop(); return; }
+        bool busy = held != null || active != null || Haul.Now != null || MenuWindow.Current != null, back = false; Point? at = Dev.At != null ? Dev.At : Win.Touched && App.Pointer() is { } p && p.on == Win.Mon ? p.at : null;
+        foreach (var v in l) if (busy || v.Editing || App.Picking == v.Z || at is { } q && Rect.Inflate(v.Box, 8, 8).Contains(q)) v.Away = 0; else if (++v.Away > 2) { v.Out = false; back = true; } if (back) Win.Arrange();
+    }
 
     /// <summary>Brings the views in line with the settings. A saved position is only changed by the user: if the screen or the clock leaves no room there, the folder stands aside for the time being.</summary>
     public void Arrange(Rect clock)
     {
         this.clock = clock; var room = Room;
-        foreach (var v in views.Where(v => !S.Zones.Contains(v.Z) || !Here(v.Z)).ToList()) if (v.P.On) v.Leave(); else if (!v.P.Shown) { Win.Scene.Panels.Remove(v.P); Win.Scene.Root.Children.Remove(v.P.Host!); views.Remove(v); }
+        foreach (var v in views.Where(v => !S.Zones.Contains(v.Z) || !Here(v.Z)).ToList()) { v.Placed = v.Out = false; v.Mark(false); if (v.P.On) v.Leave(); else if (!v.P.Shown) { Win.Scene.Panels.Remove(v.P); Win.Scene.Root.Children.Remove(v.P.Host!); v.Drop(); views.Remove(v); } }
         foreach (var z in S.Zones) if (Here(z) && !views.Any(v => v.Z == z)) views.Add(new ZoneView(this, z));
         var done = new List<Rect> { clock };
         foreach (var v in views.Where(v => S.Zones.Contains(v.Z) && Here(v.Z)).OrderBy(v => v == active && sizing ? -1 : S.Zones.IndexOf(v.Z)).ToList())
         {
-            if (!S.Shows(v.Z)) { v.Leave(); continue; } v.Refresh(); if (v == active && !sizing) { v.P.TW = v.Z.W; v.P.TH = v.Z.H; continue; }
+            if (!S.Shows(v.Z)) { v.Placed = v.Out = false; v.Mark(false); v.Leave(); continue; } v.Refresh(); v.Placed = true; if (v == active && !sizing) { v.Mark(false); v.P.TW = v.Z.W; v.P.TH = v.Z.H; continue; }
             var want = new Rect(v.Z.X, v.Z.Y, v.Z.W, v.Z.H); var at = v == active ? want.TopLeft : Zones.Nearest(want, done, room, Zones.Gap, 6) ?? Within(want, room);
-            v.P.Origin = new Point(at.X + want.Width / 2, at.Y + want.Height / 2); v.P.Target(at.X, at.Y, want.Width, want.Height); done.Add(v.Box);
+            v.Spot = at; bool away = Shy && !v.Out && v != active; v.Mark(away); if (away) v.Leave(); else { v.P.Origin = new Point(at.X + want.Width / 2, at.Y + want.Height / 2); v.P.Target(at.X, at.Y, want.Width, want.Height); } done.Add(v.Box);
         }
     }
     static Point Within(Rect r, Rect room) => new(Math.Clamp(r.X, room.X, Math.Max(room.Right - r.Width, room.X)), Math.Clamp(r.Y, room.Y, Math.Max(room.Bottom - r.Height, room.Y)));
@@ -149,7 +168,7 @@ public sealed class ZoneBoard
         if (S.Zones.Count >= Zones.Max) { App.Toast($"最多可以有 {Zones.Max} 个大文件夹"); return null; }
         var room = Room; var p = at ?? new Point(room.X + (room.Width - Zones.NewW) / 2, room.Y + (room.Height - Zones.NewH) / 2); var name = "大文件夹"; for (int i = 2; S.Zones.Any(x => x.Name == name); i++) name = $"大文件夹 {i}";
         var z = new Zone { Name = name, Screen = App.Mark(Win.Mon) }; var others = Taken; others.Add(clock); var q = Zones.Nearest(new Rect(p.X, p.Y, z.W, z.H), others, room, Zones.Gap, 6) ?? Within(new Rect(p.X, p.Y, z.W, z.H), room); z.X = q.X; z.Y = q.Y; S.Zones.Add(z); Store.Touch();
-        if (!S.Shows(z)) App.Toast(S.Slim ? "已新建。恢复完整桌面后就能看到它" : "已新建。把信息度调高一点就能看到它"); else if (rename) Win.Dispatcher.BeginInvoke(() => views.FirstOrDefault(v => v.Z == z)?.Rename(), DispatcherPriority.Input); return z;
+        if (S.Tops(z)) App.Toast($"「{name}」在顶栏里，点它的图标展开"); else if (!S.Shows(z)) App.Toast(S.Now.Folders == "none" ? "已新建。这个模式现在不显示大文件夹，可在设置的「组件」里打开" : "已新建。把信息度调高一点就能看到它"); else if (rename) Win.Dispatcher.BeginInvoke(() => views.FirstOrDefault(v => v.Z == z)?.Rename(), DispatcherPriority.Input); return z;
     }
     /// <summary>Opens the menu of the folder at this point. False if there is none.</summary>
     public bool Menu(Point p) { if (At(p) is not { } v) return false; v.Menu(); return true; }
@@ -165,7 +184,7 @@ public sealed class ZoneBoard
     public void LetGo() { if (active != null && !sizing) { Raise(active.P.Host!, 0); active = null; } }
     public void Moved(ZoneView v)
     {
-        active = null; Raise(v.P.Host!, 0); var room = Room; var o = views.Where(x => x != v && x.P.On).Select(x => x.Box).ToList(); var z = v.Z; double l = DesktopLayer.Edge + Dock.Room("left", Win.Mon), r = Win.Mon.Width - DesktopLayer.Edge - Dock.Room("right", Win.Mon);
+        active = null; Raise(v.P.Host!, 0); if (Shy) { v.Out = true; v.Away = 0; watch.Start(); } var room = Room; var o = views.Where(x => x != v && x.Placed).Select(x => x.Box).ToList(); var z = v.Z; double l = DesktopLayer.Edge + Dock.Room("left", Win.Mon), r = Win.Mon.Width - DesktopLayer.Edge - Dock.Room("right", Win.Mon);
         // Lines up with the widget columns and with other folders when it is almost there.
         double x = Zones.Snap(v.P.TX, o.SelectMany(b => new[] { b.X, b.Right - z.W, b.Right + Zones.Gap, b.X - Zones.Gap - z.W }).Append(l).Append(r - z.W), 8), y = Zones.Snap(v.P.TY, o.SelectMany(b => new[] { b.Y, b.Bottom - z.H, b.Bottom + Zones.Gap, b.Y - Zones.Gap - z.H }), 8);
         o.Add(clock); var want = new Rect(x, y, z.W, z.H); var p = Zones.Nearest(want, o, room, Zones.Gap, 6); if (p is not { } q || (q - want.TopLeft).Length > 160) { if (Yield(v, want, room)) { Store.Touch(); return; } }
@@ -176,7 +195,7 @@ public sealed class ZoneBoard
     bool Yield(ZoneView v, Rect want, Rect room)
     {
         if (Zones.Nearest(want, [clock], room, Zones.Gap, 6) is not { } p) return false; var done = new List<Rect> { clock, new(p, want.Size) }; var plan = new List<(ZoneView v, Point p)> { (v, p) };
-        foreach (var o in views.Where(x => x != v && x.P.On)) { if (Zones.Nearest(o.Box, done, room, Zones.Gap, 6) is not { } q) return false; plan.Add((o, q)); done.Add(new Rect(q, o.Box.Size)); }
+        foreach (var o in views.Where(x => x != v && x.Placed)) { if (Zones.Nearest(o.Box, done, room, Zones.Gap, 6) is not { } q) return false; plan.Add((o, q)); done.Add(new Rect(q, o.Box.Size)); }
         foreach (var (o, q) in plan) Save(o, q); return true;
     }
     public void Resize(ZoneView v, double w, double h)
@@ -185,7 +204,7 @@ public sealed class ZoneBoard
         v.Z.H = Math.Round(Math.Clamp(h, Zones.MinH, Math.Max(room.Bottom - v.Z.Y, Zones.MinH))); if (wide != v.Z.W) { v.Z.W = wide; Zones.Fit(v.Z); } Win.Arrange();
     }
     /// <summary>Neighbours that made way for the larger folder keep their new places.</summary>
-    public void Resized() { if (active == null) return; active = null; sizing = false; foreach (var v in views.Where(v => v.P.On)) Save(v, new Point(v.P.TX, v.P.TY)); Store.Touch(); }
+    public void Resized() { if (active == null) return; active = null; sizing = false; foreach (var v in views.Where(v => v.Placed)) Save(v, v.Box.TopLeft); Store.Touch(); }
 
     // ---- The icons ----
     ZoneView? At(Point p) => views.LastOrDefault(v => v.P.On && v.Box.Contains(p));
@@ -262,6 +281,8 @@ public sealed class ZoneBoard
             case "press": Resize(V(), D(1), D(2)); Resize(V(), D(3), D(4)); Resized(); break;   // two steps of one pull at the corner
             case "tidy": Zones.Tidy(V().Z); Store.Touch(); break;
             case "rename": V().Rename(); break;
+            case "out": Open(V()); return $"out {V().Out}";
+            case "marks": return string.Join("; ", views.Select(v => $"{v.Z.Name} placed {v.Placed} out {v.Out} glass {v.P.On} {v.DevMark()}"));
             case "menu": V().Menu(); break;
             case "imenu": I().Menu(); break;
             case "pick": App.PickFor(V().Z); break;
@@ -277,7 +298,11 @@ public sealed class ZoneBoard
 public sealed class ZoneView
 {
     public readonly Zone Z; public readonly Panel P; public readonly ZoneBoard Board; public Theme T => Board.Win.T; readonly Grid body, port, rail; readonly Border thumb; readonly Canvas area = new(); readonly TranslateTransform slide = new(); Dictionary<ZoneItem, Point>? plan; readonly TextBlock title, hint; readonly TextBox box; readonly FrameworkElement edit; readonly Border glow; readonly List<ZoneIcon> icons = []; bool editing, filled;
-    public Rect Box => new(P.TX, P.TY, Z.W, Z.H);
+    public Rect Box => P.On ? new(P.TX, P.TY, Z.W, Z.H) : new(Spot.X, Spot.Y, Z.W, Z.H);
+    /// <summary>It has a place on the desktop, which is kept free while it is out of sight. Spot is where.</summary>
+    public bool Placed; public Point Spot;
+    /// <summary>It has come out under the pointer. Away counts how often the pointer was found elsewhere since.</summary>
+    public bool Out; public int Away; public bool Editing => editing;
     /// <summary>Where the icons count from, in the window. Above the visible part once they are scrolled.</summary>
     public Point Origin => new(P.TX + Zones.Pad, P.TY + Zones.Head - Offset);
     /// <summary>How far the icons are scrolled.</summary>
@@ -295,6 +320,10 @@ public sealed class ZoneView
         thumb = new Border { Width = 4, CornerRadius = new CornerRadius(2), Background = t.Ink2, Opacity = .55, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center }; rail = new Grid { Width = 14, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, Zones.Head, 1, 32), Children = { thumb }, Visibility = Visibility.Collapsed };
         var arc = new Path { Data = Geometry.Parse("M0,13 A13,13 0 0 0 13,0"), Stroke = t.Ink2, StrokeThickness = 2.2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 9, 9), Opacity = 0 };
         var grip = new Grid { Width = 28, Height = 28, Background = Brushes.Transparent, Cursor = Cursors.SizeNWSE, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Children = { arc } }.Name("调整大小");
+        // A faint name in its place while it is hidden. The whole place answers to the pointer, but not to one that only passes.
+        sign = Kit.Text(z.Name, 13, t.Sky, Kit.Mid).M(7); var faint = Kit.Line(Kit.Icon("grid", 17, t.Sky), sign); faint.Opacity = .5; faint.Effect = b.Win.Halo; faint.HorizontalAlignment = HorizontalAlignment.Center; faint.VerticalAlignment = VerticalAlignment.Center; faint.CacheMode = new BitmapCache(b.Win.Mon.Scale);
+        spot = new Border { Background = Brushes.Transparent, Child = faint, Opacity = 0, IsHitTestVisible = false, AllowDrop = true }; System.Windows.Controls.Panel.SetZIndex(spot, -1); b.Win.Scene.Root.Children.Add(spot); dwell.Tick += (_, _) => { dwell.Stop(); if (spot.IsMouseOver) b.Open(this); };
+        spot.MouseEnter += (_, _) => dwell.Start(); spot.MouseLeave += (_, _) => dwell.Stop(); spot.DragEnter += (_, _) => b.Open(this);
         body = new Grid { Children = { glow, hint, port, head, rail, grip } }; P = b.Win.Scene.Add(ZoneBoard.Round, body); P.Host!.AllowDrop = true; P.Host.Cursor = Cursors.Arrow;
 
         var h = P.Host; h.MouseEnter += (_, _) => Kit.Fade(arc, .75); h.MouseLeave += (_, _) => Kit.Fade(arc, 0);
@@ -316,6 +345,14 @@ public sealed class ZoneView
         Point start = default; Size was = default; bool pull = false; grip.MouseLeftButtonDown += (_, e) => { e.Handled = true; pull = true; start = e.GetPosition(b.Win); was = new Size(Z.W, Z.H); grip.CaptureMouse(); };
         grip.MouseMove += (_, e) => { if (!pull) return; var d = e.GetPosition(b.Win) - start; b.Resize(this, was.Width + d.X, was.Height + d.Y); }; grip.MouseLeftButtonUp += (_, e) => { e.Handled = true; grip.ReleaseMouseCapture(); }; grip.LostMouseCapture += (_, _) => { if (!pull) return; pull = false; b.Resized(); };
     }
+    readonly Border spot; readonly TextBlock sign; readonly DispatcherTimer dwell = new() { Interval = TimeSpan.FromMilliseconds(120) };
+    /// <summary>Shows or hides the sign that stands in for the folder.</summary>
+    public void Mark(bool on)
+    {
+        if (on) { Canvas.SetLeft(spot, Spot.X); Canvas.SetTop(spot, Spot.Y); spot.Width = Z.W; spot.Height = Z.H; sign.Text = Z.Name; } if (spot.IsHitTestVisible == on) return; spot.IsHitTestVisible = on; dwell.Stop(); Kit.Fade(spot, on ? 1 : 0, on ? 320 : 120);
+    }
+    public void Drop() { dwell.Stop(); Board.Win.Scene.Root.Children.Remove(spot); }
+    internal string DevMark() => $"sign {spot.IsHitTestVisible} at {Canvas.GetLeft(spot):F0},{Canvas.GetTop(spot):F0} {spot.Width:F0}x{spot.Height:F0} hit {Board.Win.InputHitTest(new Point(Spot.X + 12, Spot.Y + 12)) == spot}";
     public void Glow(bool on) => Kit.Fade(glow, on ? 1 : 0, 140);
     public void Leave() { if (P.On) P.Leave(P.TX + P.TW / 2, P.TY + P.TH / 2); }
     /// <summary>Scrolls to this offset, as far as there are icons. False if it is there already.</summary>
@@ -338,7 +375,7 @@ public sealed class ZoneView
         filled = true; Scroll(Offset); if (added != null) Reveal(added);
     }
 
-    public void Rename() { editing = true; box.Text = Z.Name; edit.Visibility = Visibility.Visible; title.Visibility = Visibility.Hidden; Board.Win.Front(); box.Focus(); box.SelectAll(); }
+    public void Rename() { Board.Open(this); editing = true; box.Text = Z.Name; edit.Visibility = Visibility.Visible; title.Visibility = Visibility.Hidden; Board.Win.Front(); box.Focus(); box.SelectAll(); }
     void Done(bool keep)
     {
         if (!editing) return; editing = false; var n = box.Text.Trim(); edit.Visibility = Visibility.Collapsed; title.Visibility = Visibility.Visible; if (box.IsKeyboardFocused) Keyboard.ClearFocus(); if (keep && n != "" && n != Z.Name) { Z.Name = n; Store.Touch(); }
@@ -358,10 +395,15 @@ public sealed class ZoneView
 /// <summary>An app, folder or file inside a large folder. A click opens it, dragging moves it.</summary>
 public sealed class ZoneIcon : Btn
 {
-    public readonly ZoneItem Item; public readonly ZoneView View; readonly AppEntry app; Point at;
+    public readonly ZoneItem Item; public readonly ZoneView View; Point at;
     public ZoneIcon(ZoneView v, ZoneItem i) : base(v.T)
     {
-        View = v; Item = i; app = Apps.FromPin(i); Width = Zones.CellW; Height = Zones.CellH; Radius = 17; var name = Kit.Text(i.Name, 12.5, v.T.Ink).M(0, 7); name.TextAlignment = TextAlignment.Center; name.MaxWidth = Zones.CellW - 6; Content = Kit.Stack(new Tile(50, app) { HorizontalAlignment = HorizontalAlignment.Center }, name); this.Name(i.Name); if (i.Name.Length > 6) ToolTip = i.Name;
+        View = v; Item = i; Dress(this, v.T, i);
+    }
+    /// <summary>The picture and the name of an entry.</summary>
+    public static Btn Dress(Btn b, Theme t, ZoneItem i)
+    {
+        b.Width = Zones.CellW; b.Height = Zones.CellH; b.Radius = 17; var name = Kit.Text(i.Name, 12.5, t.Ink).M(0, 7); name.TextAlignment = TextAlignment.Center; name.MaxWidth = Zones.CellW - 6; b.Content = Kit.Stack(new Tile(50, Apps.FromPin(i)) { HorizontalAlignment = HorizontalAlignment.Center }, name); b.Name(i.Name); if (i.Name.Length > 6) b.ToolTip = i.Name; return b;
     }
     public void Wire()
     {
@@ -374,11 +416,11 @@ public sealed class ZoneIcon : Btn
     }
     public void Jump(Point p) { at = p; BeginAnimation(Canvas.LeftProperty, null); BeginAnimation(Canvas.TopProperty, null); Canvas.SetLeft(this, p.X); Canvas.SetTop(this, p.Y); }
     public void Glide(Point p) { if (p == at) return; at = p; View.Board.Win.Scene.Stir(260); foreach (var (k, v) in new[] { (Canvas.LeftProperty, p.X), (Canvas.TopProperty, p.Y) }) BeginAnimation(k, new DoubleAnimation(v, TimeSpan.FromMilliseconds(260)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } }); }
-    public void Menu()
+    public void Menu() => Menu(View.T, View.Z, Item);
+    public static void Menu(Theme t, Zone z, ZoneItem i)
     {
-        var l = new List<(string, string, Action)> { ("window", "打开", () => Apps.Open(Item.Target)) }; var file = File.Exists(Item.Target) || Directory.Exists(Item.Target) ? Item.Target : File.Exists(Item.Exe) ? Item.Exe : null;
+        var l = new List<(string, string, Action)> { ("window", "打开", () => Apps.Open(i.Target)) }; var file = File.Exists(i.Target) || Directory.Exists(i.Target) ? i.Target : File.Exists(i.Exe) ? i.Exe : null;
         if (file != null) l.Add(("files", "打开所在位置", () => { try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{file}\"")?.Dispose(); } catch (Exception e) { Log.Write("show " + file, e); } }));
-        l.Add(("pin", "固定到 Dock", () => { Dock.Pin(app); App.Toast($"已把 {Item.Name} 固定到 Dock"); })); l.Add(("hide", $"从「{View.Z.Name}」移出", () => { View.Z.Items.Remove(Item); Store.Touch(); })); MenuWindow.Show(T(), l);
+        l.Add(("pin", "固定到 Dock", () => { Dock.Pin(Apps.FromPin(i)); App.Toast($"已把 {i.Name} 固定到 Dock"); })); l.Add(("hide", $"从「{z.Name}」移出", () => { z.Items.Remove(i); Store.Touch(); })); MenuWindow.Show(t, l);
     }
-    Theme T() => View.T;
 }

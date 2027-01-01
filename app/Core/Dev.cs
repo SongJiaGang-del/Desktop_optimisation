@@ -16,6 +16,8 @@ public static class Dev
     public static volatile int Drops;             // for tests: the picture of the screen is lost this many times in a row
     public static BitmapSource? Picture;          // for tests: use this picture as the wallpaper
     public static double Room;                    // for tests: how wide the right part of the top bar may get
+    public static Point? At;                      // for tests: where the pointer is on the desktop, as far as hidden folders are concerned
+    public static bool Quiet;                     // for tests: menus and windows do not take the keyboard from the app in use
     public const string Signal = @"Local\Droplet.Dev"; public static bool On;
     public static void Mark(string s) { if (On) Log.Write($"{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:F0} ms {s}"); }
     public static async void Run()
@@ -86,6 +88,13 @@ public static class Dev
                     case "close": App.DevClose(); break;
                     // The menu that is open, and which entry to choose, if any.
                     case "menu": { var m = Application.Current.Windows.OfType<MenuWindow>().FirstOrDefault(w => w.Up); res.Add(m == null ? "no menu" : m.DevPick(v)); break; }
+                    case "at": At = v == "" ? null : Point.Parse(v); break;
+                    case "quiet": Quiet = v != "off"; break;
+                    case "press": if (Named(v) is Btn btn) btn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); else res.Add("not found"); break;
+                    case "chips": res.Add(App.DevChips()); break;
+                    case "folders": App.SetFolders(v); break;
+                    // A widget, the clock or a large folder in the present mode: its key, then on or off.
+                    case "on": { var g = v.Split(' '); Store.S.Now.On[g[0]] = g[1] == "on"; Store.Touch(); break; }
                     case "bar": if (v != "") App.DevPress(v); else res.Add(App.DevBar()); break;
                     case "slow": res.Add(Slow(v)); break;
                     case "reserve": Reserve = v == "on"; break;

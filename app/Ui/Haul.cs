@@ -20,13 +20,13 @@ public sealed class Haul
     /// <param name="p">Where the pointer is on that screen.</param>
     internal void To(Monitor m, Point p)
     {
-        if (m != at.Mon) { var was = at; at = App.Layer(m); if (widget != null) Store.S.Places[widget].Screen = App.Mark(m); else zone!.Screen = App.Mark(m); was.LetGo(); }
+        if (m != at.Mon) { var was = at; at = App.Layer(m); if (widget != null) Store.S.Spots[widget].Screen = App.Mark(m); else zone!.Screen = App.Mark(m); was.LetGo(); }
         if (widget != null) at.Carry(widget, p - grab); else at.Zones.Carry(zone!, p - grab);
     }
     /// <summary>For tests: the same steps without the mouse. What (a widget or the number of a folder), the number of the screen, and where on it.</summary>
     internal static async Task<string> DevRun(string what, int screen, Point to)
     {
-        var z = int.TryParse(what, out var n) ? Store.S.Zones[n] : null; var home = App.Home(z != null ? z.Screen : Store.S.Places[what].Screen); var m = App.Mons[screen]; var start = z != null ? new Point(z.X, z.Y) : new Point(home.Width / 2, 300); var t = System.Diagnostics.Stopwatch.StartNew(); double slowest = 0;
+        var z = int.TryParse(what, out var n) ? Store.S.Zones[n] : null; var home = App.Home(z != null ? z.Screen : Store.S.Spots[what].Screen); var m = App.Mons[screen]; var start = z != null ? new Point(z.X, z.Y) : new Point(home.Width / 2, 300); var t = System.Diagnostics.Stopwatch.StartNew(); double slowest = 0;
         Now = new Haul(App.Layer(home), new Vector(40, 20), z == null ? what : null, z); for (int i = 1; i <= 24; i++) { double k = i / 12.0; double at = t.Elapsed.TotalMilliseconds; if (i <= 12 && m != home) Now.To(home, new Point(start.X + (home.Width / 2 - start.X) * k, start.Y)); else Now.To(m, new Point(to.X + 40 - (24 - i) * 6, to.Y + 20)); slowest = Math.Max(slowest, t.Elapsed.TotalMilliseconds - at); await Task.Delay(16); }
         Finish(); return $"{what} to screen {screen}: slowest step {slowest:F0} ms";
     }

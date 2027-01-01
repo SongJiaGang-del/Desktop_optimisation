@@ -83,7 +83,7 @@ public sealed class App : Application
     /// <summary>The desktop layer of this monitor, made if there is none yet.</summary>
     public static DesktopLayer Layer(Monitor m) { if (m.Primary) return Desk!; if (!sides.TryGetValue(m.Handle, out var d)) { var t = Stopwatch.GetTimestamp(); sides[m.Handle] = d = new DesktopLayer(m, Themes[m.Device]); d.Show(); Dev.Mark($"layer for {m.Device} in {Stopwatch.GetElapsedTime(t).TotalMilliseconds:F0} ms"); } return d; }
     public static ZoneBoard? Board(Monitor m) => m.Primary ? Desk?.Zones : sides.GetValueOrDefault(m.Handle)?.Zones;
-    static bool Used(Monitor m) => Store.S.Places.Values.Any(p => Home(p.Screen) == m) || Store.S.Zones.Any(z => Home(z.Screen) == m);
+    static bool Used(Monitor m) => Store.S.Spots.Values.Any(p => Home(p.Screen) == m) || Store.S.Zones.Any(z => Home(z.Screen) == m);
     static void Sides() { foreach (var m in Mons) if (!m.Primary && Used(m)) Layer(m); }
     /// <summary>Closes the layers that have become empty, once their glass is gone.</summary>
     static void Clear() { if (Haul.Now != null) return; foreach (var (h, d) in sides.ToList()) if (!Used(d.Mon) && !d.Scene.Awake) { sides.Remove(h); d.Close(); spare = true; Tidy(); } }
@@ -176,6 +176,8 @@ public sealed class App : Application
     public static void SetSlimDock(bool v) { Store.S.SlimDock = v; Store.Touch(); DockLook(); }
     /// <summary>"slim" lies on top of the other modes: it hides what they show, and they are found again as they were.</summary>
     public static void SetMode(string m) { if (m == "slim") Store.S.Slim = true; else { Store.S.Slim = false; Store.S.Mode = m; } Store.Touch(); DockLook(); }
+    /// <summary>What the large folders do in this mode; see Zones.Ways.</summary>
+    public static void SetFolders(string way) { Store.S.Now.Folders = way; Store.Touch(); }
     public static void SetDetail(int d) { Store.S.Now.Detail = Math.Clamp(d, 0, 100); Store.Touch(); }
     /// <param name="desk">Start with everything that is on the desktop instead of the pinned apps.</param>
     /// <param name="on">The monitor to open it on; the main one if not given.</param>
@@ -184,6 +186,8 @@ public sealed class App : Application
         if (search is { Up: true }) { bool same = search.Desk == desk && (on == null || search.Mon == on); search.Dismiss(); if (same) return; } Finder(on ?? Mons[0]).Open(desk);
     }
     static SearchWindow Finder(Monitor m) { if (search != null && search.Mon != m) { search.Close(); search = null; } return search ??= new SearchWindow(m, Over(m)); }
+    /// <summary>The large folder that things are being chosen for right now.</summary>
+    public static Zone? Picking => search is { Up: true } s ? s.Into : null;
     /// <summary>The search window as a picker: what is chosen goes into the large folder, and choosing it again takes it out.</summary>
     public static void PickFor(Zone z) { if (search is { Up: true }) search.Dismiss(); Finder(Home(z.Screen)).Open(true, z); }
     internal static string DevState() => $"hotkey ok {HotkeyOk}; tray {Tray.Shown}; resting {Resting}; wallpaper ({Wall?.DevState}, still {Wall?.Still}); real {Real} {string.Join(" ", screens.Values.Select(v => $"({v.DevState})"))}; desktop paused {Desk?.Scene.Paused}; bars hidden {string.Join(",", bars.Select(b => b.Concealed))}; docks hidden {string.Join(",", docks.Select(k => k.Concealed))}; windows {Current.Windows.Count}";
@@ -192,6 +196,7 @@ public sealed class App : Application
     internal static string DevDock() => string.Join("\n", docks.Select(k => k.DevList()));
     internal static void DevPress(string v) => bars[0].DevPress(v);
     internal static string DevBar() => bars[0].DevMid() + $", slim {Store.S.Slim}, keeps dock {Store.S.SlimDock}, menus {Current.Windows.OfType<MenuWindow>().Count(w => w.Up)}";
+    internal static string DevChips() => string.Join("\n", bars.Select(b => b.DevChips()));
     internal static void DevClose() { MenuWindow.Dismiss(); search?.Dismiss(); settings?.Dismiss(); }
     internal static void DevRebuild() => Rebuild();
     internal static void DevWheel(int d) => bars[0].DevWheel(d);
@@ -222,9 +227,9 @@ public sealed class App : Application
 public static class Modes
 {
     public static readonly (string id, string name, string icon)[] All = [("work", "工作", "work"), ("focus", "专注", "focus"), ("fun", "娱乐", "fun")];
-    /// <summary>What can be chosen. The slim desktop is chosen like a mode, but has no widgets or detail of its own.</summary>
+    /// <summary>What can be chosen. The slim desktop is chosen like a mode, but lies on top of the one before.</summary>
     public static readonly (string id, string name, string icon)[] Choices = [.. All, ("slim", "精简", "slim")];
     public static string Current => Store.S.Slim ? "slim" : Store.S.Mode;
-    public static (string id, string name, string icon) Now => All.First(m => m.id == Store.S.Mode);
-    public static string Word(int d) => d < 5 ? "只看时间" : d < 30 ? "少量" : d < 56 ? "适中" : d < 84 ? "丰富" : "全部细节";
+    public static (string id, string name, string icon) Now => Choices.First(m => m.id == Current);
+    public static string Word(int d) => d < 5 ? Store.S.Slim ? "最少" : "只看时间" : d < 30 ? "少量" : d < 56 ? "适中" : d < 84 ? "丰富" : "全部细节";
 }

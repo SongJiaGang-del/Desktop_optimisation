@@ -20,8 +20,8 @@ public class SceneWindow : Window
 
     protected SceneWindow(Monitor mon, Theme t, RECT place, bool floats = true, bool focus = false)
     {
-        Mon = mon; T = t; Place = place; this.floats = floats; this.focus = focus; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = focus; Background = floats ? null : Brushes.Transparent; Topmost = floats; Title = "水滴桌面"; FontFamily = Kit.Sans; UseLayoutRounding = false; TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
-        WindowStartupLocation = WindowStartupLocation.Manual; Left = place.L / mon.Scale; Top = place.T / mon.Scale; Width = place.W / mon.Scale; Height = place.H / mon.Scale; Content = Scene = new GlassScene(t, mon, place); PreviewMouseDown += (_, _) => MenuWindow.Press(); PreviewMouseUp += (_, _) => Dispatcher.BeginInvoke(MenuWindow.Release); if (floats) { Scene.Moved = Cut; Scene.Behind = () => App.Behind(mon); }
+        Mon = mon; T = t; Place = place; this.floats = floats; this.focus = focus; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = focus && !Dev.Quiet; Background = floats ? null : Brushes.Transparent; Topmost = floats; Title = "水滴桌面"; FontFamily = Kit.Sans; UseLayoutRounding = false; TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+        WindowStartupLocation = WindowStartupLocation.Manual; Left = place.L / mon.Scale; Top = place.T / mon.Scale; Width = place.W / mon.Scale; Height = place.H / mon.Scale; Content = Scene = new GlassScene(t, mon, place); PreviewMouseDown += (_, _) => { if (this is not MenuWindow { Roomy: true }) MenuWindow.Press(); }; PreviewMouseUp += (_, _) => Dispatcher.BeginInvoke(MenuWindow.Release); if (floats) { Scene.Moved = Cut; Scene.Behind = () => App.Behind(mon); }
     }
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -54,7 +54,7 @@ public class SceneWindow : Window
     protected const double Head = 52;
     protected void Rise()
     {
-        Up = true; IsHitTestVisible = true; Scene.Rested = null; if (!IsVisible) Show(); Scene.Paused = false; Scene.Judge(); Scene.Wake(); if (!focus) return; Activate(); Native.SetForegroundWindow(H);
+        Up = true; IsHitTestVisible = true; Scene.Rested = null; if (!IsVisible) Show(); Scene.Paused = false; Scene.Judge(); Scene.Wake(); if (!focus || Dev.Quiet) return; Activate(); Native.SetForegroundWindow(H);
     }
     /// <summary>A first opening that nobody sees, while nobody is waiting: fonts, icons and textures are ready afterwards. The window is cut down to nothing for it.</summary>
     protected void Warm(Panel p, Action done)
@@ -120,11 +120,14 @@ public sealed class MenuWindow : SceneWindow
     internal static void Release() { if (under != null && under == open) open.Shut(); under = null; pressed = null; }
     public static void Show(Theme t, IEnumerable<(string icon, string text, Action act)> items, bool above = false, RECT? anchor = null, string? dock = null, string? key = null) => List(t, items.Select(i => new MenuItem(i.icon, i.text, i.act)), above, anchor, dock, key);
     /// <param name="key">Which button or icon this menu belongs to. Asking for it again while it is open closes it.</param>
-    public static void List(Theme _, IEnumerable<MenuItem> items, bool above = false, RECT? anchor = null, string? dock = null, string? key = null)
+    public static void List(Theme _, IEnumerable<MenuItem> items, bool above = false, RECT? anchor = null, string? dock = null, string? key = null) => Open((t, mon, run) => { var l = new List<Card>(); return (Rows(t, items, run, l, (int)((mon.Width - 60) / Card.Wide)), l, []); }, above, anchor, dock, key);
+    /// <summary>What is in a large folder that is kept in the top bar, below its button. It is for opening things; they are arranged on the desktop.</summary>
+    public static void Folder(Zone z, RECT anchor, string key) => Open((t, mon, run) => { var l = new List<Btn>(); return (Inside(t, z, mon, run, l), [], l); }, false, anchor, "top", key);
+    static void Open(Func<Theme, Monitor, Action<Action>, (Border body, List<Card> cards, List<Btn> icons)> make, bool above, RECT? anchor, string? dock, string? key)
     {
         bool same = key != null && (key == pressed || key == open?.key); pressed = null; open?.Shut(); if (same) return; Native.GetCursorPos(out var p); var mon = App.Mons.FirstOrDefault(m => p.X >= m.Bounds.L && p.X < m.Bounds.R && p.Y >= m.Bounds.T && p.Y < m.Bounds.B) ?? App.Mons[0];
         // The size has to be known before there is a window. The colours follow what is below, about where the pointer is.
-        var t = App.Over(mon, new RECT(p.X - 60, p.Y - 60, p.X + 60, p.Y + 60)); MenuWindow? w = null; var cards = new List<Card>(); var body = Rows(t, items, a => { w!.Shut(); a(); }, cards, (int)((mon.Width - 60) / Card.Wide)); body.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); int W = (int)Math.Ceiling((body.DesiredSize.Width + Air * 2) * mon.Scale), h = (int)Math.Ceiling((body.DesiredSize.Height + Air * 2) * mon.Scale), x = p.X - 14, y = above ? p.Y - h : p.Y - 14; var from = p;
+        var t = App.Over(mon, new RECT(p.X - 60, p.Y - 60, p.X + 60, p.Y + 60)); MenuWindow? w = null; var (body, cards, icons) = make(t, mon, a => { w!.Shut(); a(); }); body.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); int W = (int)Math.Ceiling((body.DesiredSize.Width + Air * 2) * mon.Scale), h = (int)Math.Ceiling((body.DesiredSize.Height + Air * 2) * mon.Scale), x = p.X - 14, y = above ? p.Y - h : p.Y - 14; var from = p;
         if (anchor is { } a)
         {
             x = above ? (a.L + a.R) / 2 - W / 2 : a.L - 14; y = above ? a.T - h : a.B - 8; from = new POINT { X = (a.L + a.R) / 2, Y = above ? a.T : a.B };
@@ -132,7 +135,7 @@ public sealed class MenuWindow : SceneWindow
             if (dock != null) { x = dock switch { "left" => a.R - 8, "right" => a.L - W + 8, _ => (a.L + a.R - W) / 2 }; y = dock switch { "top" => a.B - 8, "bottom" => a.T - h + 8, _ => (a.T + a.B - h) / 2 }; from = new POINT { X = dock switch { "left" => a.R, "right" => a.L, _ => (a.L + a.R) / 2 }, Y = dock switch { "top" => a.B, "bottom" => a.T, _ => (a.T + a.B) / 2 } }; }
         }
         x = Math.Clamp(x, mon.Bounds.L + 4, Math.Max(mon.Bounds.R - W - 4, mon.Bounds.L + 4)); y = Math.Clamp(y, mon.Bounds.T + 4, Math.Max(mon.Bounds.B - h - 4, mon.Bounds.T + 4)); double k = mon.Scale;
-        int room = (int)(Room * k); open = w = new MenuWindow(mon, t, new RECT(x - room, y - room, x + W + room, y + h + room), body, new Point(Room + Math.Clamp((from.X - x) / k, Air + 14, W / k - Air - 14), Room + Math.Clamp((from.Y - y) / k, Air, h / k - Air - 8))) { key = key, cards = cards }; w.Begin();
+        int room = (int)(Room * k); open = w = new MenuWindow(mon, t, new RECT(x - room, y - room, x + W + room, y + h + room), body, new Point(Room + Math.Clamp((from.X - x) / k, Air + 14, W / k - Air - 14), Room + Math.Clamp((from.Y - y) / k, Air, h / k - Air - 8))) { key = key, cards = cards, icons = icons, Roomy = icons.Count > 0 }; w.Begin();
         // Without focus the menu would not notice clicks elsewhere and could stay on top of an app.
         var guard = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) }; guard.Tick += (_, _) => { if (!w.Up) guard.Stop(); else if (!w.IsActive && !w.held) { guard.Stop(); w.Shut(); } }; guard.Start();
     }
@@ -154,6 +157,19 @@ public sealed class MenuWindow : SceneWindow
             var at = edge.TranslatePoint(new Point(1, 1), body); if (on.Add(Of, new Rect(at.X * scale, at.Y * scale, (edge.Width - 2) * scale, (edge.Height - 2) * scale), Round * scale)) { if (icon != null) icon.Visibility = Visibility.Hidden; }
         }
     }
+    static Border Inside(Theme t, Zone z, Monitor mon, Action<Action> run, List<Btn> icons)
+    {
+        var l = Zones.Read(z.Items); var plus = new Btn(t, Kit.Icon("plus", 19, t.Ink2), () => run(() => App.PickFor(z))) { Width = 30, Height = 30, Radius = 15 }.Name("添加应用、文件夹或文件", true); var head = Kit.Row("*a", Kit.Text(z.Name, 15, t.Ink, Kit.Bold), plus).M(5, 0, 0, 6);
+        if (l.Count == 0) { var empty = Kit.Text("还是空的，点右上角的加号添加", 13, t.Ink2).M(5, 4, 5, 10); empty.Width = 230; return new Border { Padding = new Thickness(Zones.Pad, 9, 12, 8), Child = Kit.Stack(head, empty) }; }
+        // Wide rather than high, and never higher than most of the screen. The rest is reached by scrolling.
+        int cols = Math.Clamp((int)Math.Ceiling(Math.Sqrt(l.Count * 1.7)), Math.Min(l.Count, 3), Math.Max((int)((mon.Width - 120) / Zones.CellW), 3)), rows = (l.Count + cols - 1) / cols, seen = Math.Clamp((int)((mon.Height * .72 - 120) / Zones.CellH), 1, rows); var g = new UniformGrid { Columns = cols }; var list = new Scroller(t, g, 13) { Width = cols * Zones.CellW };
+        foreach (var i in l)
+        {
+            var b = ZoneIcon.Dress(new Btn(t, null, () => run(() => Apps.Open(i.Target))), t, i); int row = icons.Count / cols; icons.Add(b); g.Children.Add(b); b.MouseRightButtonUp += (_, e) => { e.Handled = true; ZoneIcon.Menu(t, z, i); };
+            b.GotKeyboardFocus += (_, _) => { if (InputManager.Current.MostRecentInputDevice is KeyboardDevice) list.To(Math.Clamp(list.Offset, (row + 1 - seen) * Zones.CellH, row * Zones.CellH)); };
+        }
+        list.Fit(seen * Zones.CellH, rows * Zones.CellH); var body = new Border { Padding = new Thickness(Zones.Pad, 9, Zones.Pad, 10), Background = Brushes.Transparent, Child = Kit.Stack(head, list) }; body.MouseWheel += (_, e) => e.Handled = list.Wheel(-e.Delta * .7); return body;
+    }
     /// <param name="most">How many pictures fit beside each other.</param>
     static Border Rows(Theme t, IEnumerable<MenuItem> items, Action<Action> run, List<Card> cards, int most)
     {
@@ -174,9 +190,11 @@ public sealed class MenuWindow : SceneWindow
     MenuWindow(Monitor m, Theme t, RECT place, Border body, Point from) : base(m, t, place, true, true)
     {
         Title = "菜单"; Scene.Deep = true; spot = from; p = Scene.Add(18, body, .5); p.Origin = from; p.Target(Air + Room, Air + Room, Math.Ceiling(body.DesiredSize.Width), Math.Ceiling(body.DesiredSize.Height)); Scene.Retint(); body.Width = p.TW;
-        Deactivated += (_, _) => { if (!held) Shut(); }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Shut(); else if (e.Key is Key.Down or Key.Up) { bool down = e.Key == Key.Down; e.Handled = true; var on = Keyboard.FocusedElement as UIElement ?? this; if (cards.Count > 0 && on is Btn && on.MoveFocus(new TraversalRequest(down ? FocusNavigationDirection.Down : FocusNavigationDirection.Up))) return; on.MoveFocus(new TraversalRequest(down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous)); } };
+        Deactivated += (_, _) => { if (!held) Shut(); }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Shut(); else if (e.Key is Key.Down or Key.Up) { bool down = e.Key == Key.Down; e.Handled = true; var on = Keyboard.FocusedElement as UIElement ?? this; if ((cards.Count > 0 || icons.Count > 0) && on is Btn && on.MoveFocus(new TraversalRequest(down ? FocusNavigationDirection.Down : FocusNavigationDirection.Up))) return; on.MoveFocus(new TraversalRequest(down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous)); } };
     }
-    List<Card> cards = []; Previews? views; Rect rest, was;
+    /// <summary>More than a list of choices: a click beside its buttons does not close it.</summary>
+    internal bool Roomy { get; private init; }
+    List<Card> cards = []; List<Btn> icons = []; Previews? views; Rect rest, was;
     void Begin()
     {
         Rise(); if (cards.Count == 0) return; p.Body!.UpdateLayout(); rest = new Rect(p.TX, p.TY, p.TW, p.TH); views = new Previews(H); foreach (var c in cards) c.Show(views, p.Body, Mon.Scale); Scene.Moved += Follow;
@@ -192,7 +210,7 @@ public sealed class MenuWindow : SceneWindow
         views!.Move(still ? Math.Round(at.X * k) : at.X * k, still ? Math.Round(at.Y * k) : at.Y * k, new Rect(at.X * k, at.Y * k, at.Width * k, at.Height * k), Math.Clamp(1.1 - off / 36, 0, 1));
     }
     protected override void OnClosed(EventArgs e) { views?.Dispose(); base.OnClosed(e); }
-    internal string DevPick(string text) { var l = cards.Concat(((StackPanel)((Border)p.Body!).Child).Children.OfType<Btn>()).ToList(); string N(Btn b) => System.Windows.Automation.AutomationProperties.GetName(b); l.FirstOrDefault(b => N(b) == text)?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); return $"active {IsActive}: " + string.Join(" / ", l.Select(N)); }
+    internal string DevPick(string text) { var l = cards.Concat(icons).Concat(((StackPanel)((Border)p.Body!).Child).Children.OfType<Btn>()).ToList(); string N(Btn b) => System.Windows.Automation.AutomationProperties.GetName(b); l.FirstOrDefault(b => N(b) == text)?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); return $"active {IsActive}: " + string.Join(" / ", l.Select(N)); }
     // ---- Staying open beside the menu of another program, like the tray of Windows ----
     bool held; int turn;
     /// <summary>From now on it stays open although it loses the keyboard. False if it is closed already.</summary>
