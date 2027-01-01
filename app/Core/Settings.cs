@@ -6,7 +6,11 @@ using System.Windows.Threading;
 
 namespace Droplet;
 
-public sealed class ModeState { public int Detail { get; set; } public Dictionary<string, bool> On { get; set; } = []; }
+public sealed class ModeState
+{
+    public int Detail { get; set; } public Dictionary<string, bool> On { get; set; } = [];
+    public string Folders { get; set; } = "show";    // what becomes of the large folders: show, auto (come out under the pointer), top (buttons in the top bar), none; see Zones.Ways
+}
 /// <summary>Where a widget is: on which side, and which one from the top.</summary>
 public sealed class Place { public bool Right { get; set; } public int Order { get; set; } public string? Screen { get; set; } }   // Screen: see Monitor.Id; none is the main one
 public sealed class City { public string Name { get; set; } = ""; public double Lat { get; set; } public double Lon { get; set; } }
@@ -31,8 +35,9 @@ public sealed class Settings
         ["work"] = new() { Detail = 64, On = new() { ["weather"] = true, ["agenda"] = true, ["media"] = true, ["system"] = true } },
         ["focus"] = new() { Detail = 12, On = new() { ["weather"] = false, ["agenda"] = true, ["media"] = false, ["system"] = false } },
         ["fun"] = new() { Detail = 58, On = new() { ["weather"] = true, ["agenda"] = false, ["media"] = true, ["system"] = true } },
+        ["slim"] = new() { Detail = 50, On = new() { ["clock"] = false, ["weather"] = false, ["agenda"] = false, ["media"] = false, ["system"] = false }, Folders = "none" },
     };
-    /// <summary>The main monitor shows as little as the others: only a short top bar. Nothing else is changed, so leaving it brings everything back as it was.</summary>
+    /// <summary>The main monitor has only a short top bar, like the others, and on the desktop what the user chose for it: nothing at first. It has settings of its own, so leaving it brings everything back as it was.</summary>
     public bool Slim { get; set; }
     public bool SlimDock { get; set; }               // whether the Dock stays on a slim desktop; it is always shown there
     public int SlimGap { get; set; } = 75;           // how far from the screen edge it floats then, 10 to 200
@@ -42,6 +47,7 @@ public sealed class Settings
         ["weather"] = new() { Order = 0 }, ["agenda"] = new() { Order = 1 },
         ["media"] = new() { Right = true, Order = 0 }, ["system"] = new() { Right = true, Order = 1 },
     };
+    public Dictionary<string, Place>? SlimPlaces { get; set; }   // the same on a slim desktop, once it was used; see Spots
     public int Clarity { get; set; } = 56;
     public int Refract { get; set; } = 70;
     public string Look { get; set; } = "clear";      // clear, thick, frost; see Look.All
@@ -49,6 +55,7 @@ public sealed class Settings
     public int Rate { get; set; } = 30;              // how often per second the picture behind the glass is renewed
     public string Tone { get; set; } = "auto";       // auto, light, dark
     public string TimeStyle { get; set; } = "full";  // in the top bar: time, day, full (with the year), week (with year and weekday)
+    public bool Percent { get; set; } = true;        // the charge beside the battery, where the detail has room for it
     public string Perf { get; set; } = "auto";       // auto, fx, lite
     public City? City { get; set; }
     public bool LocalTodos { get; set; } = true;
@@ -71,9 +78,18 @@ public sealed class Settings
     public List<string> Muted { get; set; } = [];    // the targets of apps that may not do that
     public bool Welcomed { get; set; }
 
-    [System.Text.Json.Serialization.JsonIgnore] public ModeState Now => Modes[Mode];
+    [System.Text.Json.Serialization.JsonIgnore] public ModeState Now => Modes[Slim ? "slim" : Mode];
+    /// <summary>Where the widgets are now. A slim desktop starts with the places they have otherwise and then keeps its own.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Dictionary<string, Place> Spots => !Slim ? Places : SlimPlaces ??= Places.ToDictionary(p => p.Key, p => new Place { Right = p.Value.Right, Order = p.Value.Order, Screen = p.Value.Screen });
+    /// <summary>The clock can only be left out on a slim desktop.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Clock => !Slim || Now.On.GetValueOrDefault("clock");
+    /// <summary>Whether there is anything the detail slider would change.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Dials => !Slim || Widget.Kinds.Any(k => Now.On.GetValueOrDefault(k.id));
     public int Level(string w) => Lock.TryGetValue(w, out var v) ? v : Now.Detail;
-    public bool Shows(Zone z) => !Slim && Now.Detail >= 5 && Now.On.GetValueOrDefault(z.Key, true);   // below 5 the slider reads "only the time"
+    /// <summary>Whether this large folder has its place on the desktop, even if it only comes out under the pointer.</summary>
+    public bool Shows(Zone z) => Now.On.GetValueOrDefault(z.Key, true) && (Now.Folders == "auto" || Now.Folders == "show" && (Slim || Now.Detail >= 5));   // below 5 the slider reads "only the time"
+    /// <summary>Whether it is a button in the top bar.</summary>
+    public bool Tops(Zone z) => Now.On.GetValueOrDefault(z.Key, true) && Now.Folders == "top";
 }
 
 /// <summary>Settings file and the "something changed" signal every window listens to.</summary>
@@ -101,8 +117,8 @@ public static class Store
             var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)); if (s == null) return;
             var d = new Settings();
             foreach (var (k, v) in d.Modes) s.Modes.TryAdd(k, v);
-            foreach (var (k, v) in d.Places) s.Places.TryAdd(k, v);
-            if (!s.Modes.ContainsKey(s.Mode)) s.Mode = "work"; if (s.DockSide is not ("top" or "left" or "right")) s.DockSide = "bottom";
+            foreach (var (k, v) in d.Places) { s.Places.TryAdd(k, v); s.SlimPlaces?.TryAdd(k, v); }
+            foreach (var m in s.Modes.Values) if (!Zones.Ways.Any(w => w.id == m.Folders)) m.Folders = "show"; if (!s.Modes.ContainsKey(s.Mode) || s.Mode == "slim") s.Mode = "work"; if (s.DockSide is not ("top" or "left" or "right")) s.DockSide = "bottom";
             // The program folder may have been moved together with its data.
             s.Zones ??= []; foreach (var z in s.Zones) { z.W = Math.Max(z.W, Zones.MinW); z.H = Math.Max(z.H, Zones.MinH); }
             foreach (var p in (s.Pins ?? []).Concat(s.Zones.SelectMany(z => z.Items))) if (Path.GetFileName(Path.GetDirectoryName(p.Target)) == "pins" && !File.Exists(p.Target)) p.Target = Path.Combine(Dir, "pins", Path.GetFileName(p.Target));

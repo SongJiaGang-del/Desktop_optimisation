@@ -25,7 +25,7 @@ public sealed class SearchWindow : SceneWindow
         box.TextChanged += (_, _) => { if (quiet) return; files = []; sel = 0; Fill(); To(0); wait.Stop(); wait.Start(); }; wait.Tick += (_, _) => { wait.Stop(); FindFiles(); }; PreviewKeyDown += Keys; Deactivated += (_, _) => { if (!Dev.On) Dismiss(); }; Apps.Loaded += Again;
         tap.Tick += (_, _) => { tap.Stop(); Go(tapped!); }; later.Tick += (_, _) => { later.Stop(); building = false; Build(6); }; MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) Back(); };
     }
-    public bool Desk { get; private set; }
+    public bool Desk { get; private set; } public Zone? Into => into;
     /// <param name="zone">Choose for this large folder instead of opening things.</param>
     public void Open(bool desk, Zone? zone = null) { Desk = desk; into = zone; trail.Clear(); inside = null; reading++; tapped = null; scroll.MaxHeight = zone == null ? 474 : 430; ask.Text = zone == null ? "搜索应用和文件，或输入算式、模式名" : $"搜索，点一下放进「{zone.Name}」，再点取出"; end.Text = zone == null ? "Esc" : "完成"; quiet = true; box.Text = ""; quiet = false; files = []; sel = 0; Fill(); To(0); Rise(); box.Focus(); }
     bool quiet; void Again() { if (Up) Refill(); }
