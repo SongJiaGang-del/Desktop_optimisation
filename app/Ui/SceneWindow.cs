@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -101,7 +102,9 @@ public class SceneWindow : Window
 }
 
 /// <param name="More">What a right click does. The menu stays open for it.</param>
-public sealed record MenuItem(string Icon, string Text, Action Act, AppEntry? App = null, Action? More = null);
+/// <param name="Window">An open window. These entries are shown as pictures of it, side by side above the others, with the text below.</param>
+/// <param name="Brief">A shorter text to show, where there is little room.</param>
+public sealed record MenuItem(string Icon, string Text, Action Act, AppEntry? App = null, Action? More = null, nint Window = 0, string? Brief = null);
 
 /// <summary>Right-click and list menus.</summary>
 public sealed class MenuWindow : SceneWindow
@@ -121,7 +124,7 @@ public sealed class MenuWindow : SceneWindow
     {
         bool same = key != null && (key == pressed || key == open?.key); pressed = null; open?.Shut(); if (same) return; Native.GetCursorPos(out var p); var mon = App.Mons.FirstOrDefault(m => p.X >= m.Bounds.L && p.X < m.Bounds.R && p.Y >= m.Bounds.T && p.Y < m.Bounds.B) ?? App.Mons[0];
         // The size has to be known before there is a window. The colours follow what is below, about where the pointer is.
-        var t = App.Over(mon, new RECT(p.X - 60, p.Y - 60, p.X + 60, p.Y + 60)); MenuWindow? w = null; var body = Rows(t, items, a => { w!.Shut(); a(); }); body.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); int W = (int)Math.Ceiling((body.DesiredSize.Width + Air * 2) * mon.Scale), h = (int)Math.Ceiling((body.DesiredSize.Height + Air * 2) * mon.Scale), x = p.X - 14, y = above ? p.Y - h : p.Y - 14; var from = p;
+        var t = App.Over(mon, new RECT(p.X - 60, p.Y - 60, p.X + 60, p.Y + 60)); MenuWindow? w = null; var cards = new List<Card>(); var body = Rows(t, items, a => { w!.Shut(); a(); }, cards, (int)((mon.Width - 60) / Card.Wide)); body.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); int W = (int)Math.Ceiling((body.DesiredSize.Width + Air * 2) * mon.Scale), h = (int)Math.Ceiling((body.DesiredSize.Height + Air * 2) * mon.Scale), x = p.X - 14, y = above ? p.Y - h : p.Y - 14; var from = p;
         if (anchor is { } a)
         {
             x = above ? (a.L + a.R) / 2 - W / 2 : a.L - 14; y = above ? a.T - h : a.B - 8; from = new POINT { X = (a.L + a.R) / 2, Y = above ? a.T : a.B };
@@ -129,13 +132,38 @@ public sealed class MenuWindow : SceneWindow
             if (dock != null) { x = dock switch { "left" => a.R - 8, "right" => a.L - W + 8, _ => (a.L + a.R - W) / 2 }; y = dock switch { "top" => a.B - 8, "bottom" => a.T - h + 8, _ => (a.T + a.B - h) / 2 }; from = new POINT { X = dock switch { "left" => a.R, "right" => a.L, _ => (a.L + a.R) / 2 }, Y = dock switch { "top" => a.B, "bottom" => a.T, _ => (a.T + a.B) / 2 } }; }
         }
         x = Math.Clamp(x, mon.Bounds.L + 4, Math.Max(mon.Bounds.R - W - 4, mon.Bounds.L + 4)); y = Math.Clamp(y, mon.Bounds.T + 4, Math.Max(mon.Bounds.B - h - 4, mon.Bounds.T + 4)); double k = mon.Scale;
-        int room = (int)(Room * k); open = w = new MenuWindow(mon, t, new RECT(x - room, y - room, x + W + room, y + h + room), body, new Point(Room + Math.Clamp((from.X - x) / k, Air + 14, W / k - Air - 14), Room + Math.Clamp((from.Y - y) / k, Air, h / k - Air - 8))) { key = key }; w.Begin();
+        int room = (int)(Room * k); open = w = new MenuWindow(mon, t, new RECT(x - room, y - room, x + W + room, y + h + room), body, new Point(Room + Math.Clamp((from.X - x) / k, Air + 14, W / k - Air - 14), Room + Math.Clamp((from.Y - y) / k, Air, h / k - Air - 8))) { key = key, cards = cards }; w.Begin();
         // Without focus the menu would not notice clicks elsewhere and could stay on top of an app.
         var guard = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) }; guard.Tick += (_, _) => { if (!w.Up) guard.Stop(); else if (!w.IsActive && !w.held) { guard.Stop(); w.Shut(); } }; guard.Start();
     }
-    static Border Rows(Theme t, IEnumerable<MenuItem> items, Action<Action> run)
+    /// <summary>An open window in a menu: its picture, and the title below.</summary>
+    sealed class Card : Btn
     {
-        var s = new StackPanel(); foreach (var (icon, text, act, app, more) in items)
+        const double W = 196, H = 122, Pad = 7; public const double Wide = W + Pad * 2, Round = 8; public readonly nint Of; readonly Canvas box = new() { Width = W, Height = H }; readonly FrameworkElement? icon; readonly Border edge;
+        public Card(Theme t, MenuItem i, Action click) : base(t, null, click)
+        {
+            // All keep their shape, and very small windows are not blown up to fill the card. A thin line around the picture sets white windows off from light glass.
+            Of = i.Window; Radius = 13; Padding = new Thickness(Pad, Pad, Pad, 6); var px = Previews.SizeOf(Of) ?? new Size(W * 4, H * 4); double k = Math.Min(Math.Min(W / px.Width, H / px.Height), 1); double w = Math.Round(px.Width * k), h = Math.Round(px.Height * k);
+            edge = new Border { Width = w + 2, Height = h + 2, CornerRadius = new CornerRadius(Round + 1), Background = t.Fill, BorderBrush = t.Line, BorderThickness = new Thickness(1) }; Canvas.SetLeft(edge, Math.Round((W - w) / 2) - 1); Canvas.SetTop(edge, Math.Round((H - h) / 2) - 1); box.Children.Add(edge);
+            if (i.App != null) { icon = new Tile(44, i.App); Canvas.SetLeft(icon, (W - 44) / 2); Canvas.SetTop(icon, (H - 44) / 2); box.Children.Add(icon); }
+            var title = Kit.Text(i.Brief ?? i.Text, 13, t.Ink).M(0, 6); title.Width = W; title.TextAlignment = TextAlignment.Center; Content = Kit.Stack(box, title); this.Name(i.Text);
+        }
+        /// <summary>Puts the picture in. Where there is none, the icon of the app stays.</summary>
+        public void Show(Previews on, UIElement body, double scale)
+        {
+            var at = edge.TranslatePoint(new Point(1, 1), body); if (on.Add(Of, new Rect(at.X * scale, at.Y * scale, (edge.Width - 2) * scale, (edge.Height - 2) * scale), Round * scale)) { if (icon != null) icon.Visibility = Visibility.Hidden; }
+        }
+    }
+    /// <param name="most">How many pictures fit beside each other.</param>
+    static Border Rows(Theme t, IEnumerable<MenuItem> items, Action<Action> run, List<Card> cards, int most)
+    {
+        var s = new StackPanel(); foreach (var i in items) if (i.Window != 0) cards.Add(new Card(t, i, () => run(i.Act)));
+        if (cards.Count > 0)
+        {
+            // Up to three in one row, more in two rows.
+            var g = new UniformGrid { Columns = Math.Clamp(cards.Count <= 3 ? cards.Count : (cards.Count + 1) / 2, 1, Math.Max(most, 1)) }; foreach (var c in cards) g.Children.Add(c); s.Children.Add(g); s.Children.Add(Kit.Rule(t, 6, 6));
+        }
+        foreach (var (icon, text, act, app, more, _, _) in items.Where(i => i.Window == 0))
         {
             var b = new Btn(t, Kit.Line((app != null ? new Tile(20, app) : (FrameworkElement)Kit.Icon(icon, 18, t.Ink)).M(0, 0, 10), Kit.Text(text.Length > 40 ? text[..40] + "…" : text, 14, t.Ink)), () => run(act)) { Height = 35, Radius = 11, Padding = new Thickness(13, 0, 16, 0), HorizontalContentAlignment = HorizontalAlignment.Left, Tag = app }.Name(text); s.Children.Add(b);
             // Closing now would hand the keyboard to another app, and the menu that is about to open would close with it.
@@ -146,10 +174,25 @@ public sealed class MenuWindow : SceneWindow
     MenuWindow(Monitor m, Theme t, RECT place, Border body, Point from) : base(m, t, place, true, true)
     {
         Title = "菜单"; Scene.Deep = true; spot = from; p = Scene.Add(18, body, .5); p.Origin = from; p.Target(Air + Room, Air + Room, Math.Ceiling(body.DesiredSize.Width), Math.Ceiling(body.DesiredSize.Height)); Scene.Retint(); body.Width = p.TW;
-        Deactivated += (_, _) => { if (!held) Shut(); }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Shut(); else if (e.Key is Key.Down or Key.Up) { (Keyboard.FocusedElement as UIElement ?? this).MoveFocus(new TraversalRequest(e.Key == Key.Down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous)); e.Handled = true; } };
+        Deactivated += (_, _) => { if (!held) Shut(); }; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Shut(); else if (e.Key is Key.Down or Key.Up) { bool down = e.Key == Key.Down; e.Handled = true; var on = Keyboard.FocusedElement as UIElement ?? this; if (cards.Count > 0 && on is Btn && on.MoveFocus(new TraversalRequest(down ? FocusNavigationDirection.Down : FocusNavigationDirection.Up))) return; on.MoveFocus(new TraversalRequest(down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous)); } };
     }
-    void Begin() => Rise();
-    internal string DevPick(string text) { var l = ((StackPanel)((Border)p.Body!).Child).Children.OfType<Btn>().ToList(); string N(Btn b) => System.Windows.Automation.AutomationProperties.GetName(b); l.FirstOrDefault(b => N(b) == text)?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); return $"active {IsActive}: " + string.Join(" / ", l.Select(N)); }
+    List<Card> cards = []; Previews? views; Rect rest, was;
+    void Begin()
+    {
+        Rise(); if (cards.Count == 0) return; p.Body!.UpdateLayout(); rest = new Rect(p.TX, p.TY, p.TW, p.TH); views = new Previews(H); foreach (var c in cards) c.Show(views, p.Body, Mon.Scale); Scene.Moved += Follow;
+    }
+    /// <summary>
+    /// The pictures are not part of what this window draws, so they have to be told where the glass is. Windows shows them a frame or two before the
+    /// glass that was drawn for the same moment, so they stay one step behind, and they only show while the glass is close to where it opens to.
+    /// </summary>
+    void Follow()
+    {
+        double k = Mon.Scale; double Off(Rect r) => Math.Max(Math.Max(Math.Abs(r.X - rest.X), Math.Abs(r.Y - rest.Y)), Math.Max(Math.Abs(r.Width - rest.Width), Math.Abs(r.Height - rest.Height)));
+        var now = new Rect(p.X, p.Y, Math.Max(p.W, 0), Math.Max(p.H, 0)); bool still = now == rest; var at = still ? now : was; double off = Math.Max(Off(now), Off(at)); was = now;
+        views!.Move(still ? Math.Round(at.X * k) : at.X * k, still ? Math.Round(at.Y * k) : at.Y * k, new Rect(at.X * k, at.Y * k, at.Width * k, at.Height * k), Math.Clamp(1.1 - off / 36, 0, 1));
+    }
+    protected override void OnClosed(EventArgs e) { views?.Dispose(); base.OnClosed(e); }
+    internal string DevPick(string text) { var l = cards.Concat(((StackPanel)((Border)p.Body!).Child).Children.OfType<Btn>()).ToList(); string N(Btn b) => System.Windows.Automation.AutomationProperties.GetName(b); l.FirstOrDefault(b => N(b) == text)?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); return $"active {IsActive}: " + string.Join(" / ", l.Select(N)); }
     // ---- Staying open beside the menu of another program, like the tray of Windows ----
     bool held; int turn;
     /// <summary>From now on it stays open although it loses the keyboard. False if it is closed already.</summary>
@@ -170,7 +213,7 @@ public sealed class MenuWindow : SceneWindow
     }
     /// <summary>Takes the row of an app out.</summary>
     internal void TakeOut(AppEntry app) { var s = (StackPanel)((Border)p.Body!).Child; if (s.Children.OfType<Btn>().FirstOrDefault(b => b.Tag == app) is not { } row) return; s.Children.Remove(row); p.Target(p.TX, p.TY, p.TW, Math.Ceiling(p.Natural().Height)); Scene.Retint(); Scene.Wake(); }
-    void Shut() { if (!Up) return; if (open == this) open = null; Sink(p, spot, Close); }
+    void Shut() { if (!Up) return; if (open == this) open = null; Sink(p, spot, () => { views?.Dispose(); Close(); }); }
 }
 
 public sealed class ToastWindow : SceneWindow

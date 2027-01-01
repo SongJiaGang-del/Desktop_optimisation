@@ -139,15 +139,22 @@ public sealed class Dock : SceneWindow
         var h = (Grid)((Grid)((Btn)i.El).Content).Tag; double dir = side is "bottom" or "right" ? -1 : 1; var k = new DoubleAnimationUsingKeyFrames(); foreach (var (t, v) in new[] { (0, 0.0), (200, 20), (400, 0), (510, 6), (620, 0) }) k.KeyFrames.Add(new EasingDoubleKeyFrame(v * dir, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(t)), new SineEase()));
         ((TranslateTransform)h.RenderTransform).BeginAnimation(flat ? TranslateTransform.YProperty : TranslateTransform.XProperty, k);
     }
+    /// <summary>The titles without what all of them end with, which is the name of the app: "照片 - 文件资源管理器" becomes "照片".</summary>
+    static List<string> Brief(List<Win> w)
+    {
+        static string End(string s) { int k = Math.Max(s.LastIndexOf(" - ", StringComparison.Ordinal), s.LastIndexOf(" — ", StringComparison.Ordinal)); return k > 0 ? s[k..] : ""; }
+        var ends = w.Select(x => End(x.Title)).Distinct().ToList(); return w.Select(x => ends.Count == 1 ? x.Title[..^ends[0].Length] : x.Title).ToList();
+    }
     void Menu(Item i)
     {
-        var l = new List<(string, string, Action)>(); var p = Store.S.Pins ??= []; if (i.App is { } a)
+        var l = new List<(string, string, Action)>(); var open = new List<MenuItem>(); var p = Store.S.Pins ??= []; if (i.App is { } a)
         {
-            var w = Of(a); foreach (var x in w.Take(8)) l.Add(("window", x.Title, () => WinList.Activate(x.H))); l.Add(("plus", w.Count > 0 ? "再打开一个" : "打开", () => Apps.Open(a.Target)));
+            // One window needs no picture to be told apart from others.
+            var w = Of(a); var brief = Brief(w); foreach (var (x, n) in w.Take(8).Select((x, n) => (x, n))) open.Add(new MenuItem("window", x.Title, () => WinList.Activate(x.H), w.Count > 1 ? a : null, Window: w.Count > 1 ? x.H : 0, Brief: brief[n])); l.Add(("plus", w.Count > 0 ? "再打开一个" : "打开", () => Apps.Open(a.Target)));
             if (i.Pinned) l.Add(("hide", "从 Dock 移除", () => { p.RemoveAll(x => "a:" + x.Target.ToLowerInvariant() == i.Key); Store.Touch(false); App.DockChanged(); })); else if (a.Target != "") l.Add(("pin", "固定到 Dock", () => Pin(a)));
             if (a.Exe != null && File.Exists(a.Exe)) l.Add(("files", "打开所在文件夹", () => { try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{a.Exe}\"")?.Dispose(); } catch { } })); if (w.Count > 0) l.Add(("close", w.Count > 1 ? $"关闭全部 {w.Count} 个窗口" : "关闭窗口", () => { foreach (var x in w) WinList.Close(x.H); }));
         }
-        else { if (i.Key == "#files") l.Add(("files", "在文件夹中打开", () => Apps.Open(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)))); if (i.Key == "#bin") l.Add(("bin", "打开回收站", () => Apps.Open("shell:RecycleBinFolder"))); l.Add(("gear", "Dock 设置", () => App.ShowSettings("dock"))); } MenuWindow.Show(T, l, false, Screen(Box(i.Cx - 25, i.Cx + 25, gap, gap + High * u)), side, "dock " + i.Key);
+        else { if (i.Key == "#files") l.Add(("files", "在文件夹中打开", () => Apps.Open(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)))); if (i.Key == "#bin") l.Add(("bin", "打开回收站", () => Apps.Open("shell:RecycleBinFolder"))); l.Add(("gear", "Dock 设置", () => App.ShowSettings("dock"))); } MenuWindow.List(T, open.Concat(l.Select(x => new MenuItem(x.Item1, x.Item2, x.Item3))), false, Screen(Box(i.Cx - 25, i.Cx + 25, gap, gap + High * u)), side, "dock " + i.Key);
     }
     internal string DevCalls() => $"dock {Mon.Device} hidden {hidden}: [{string.Join(", ", items.Where(i => i.Calls).Select(i => i.Label))}]";
     internal string DevList() => $"{Mon.Device} {side} {Hiding}{(Kept ? low ? " (blocked)" : " (floats)" : "")} size {Store.S.DockSize} scale {u:F2} gap {gap:F0} glass [{glass.X:F0},{glass.Y:F0} {glass.W:F0}x{glass.H:F0}] hidden {hidden} inset {inset:F0} call {CallMs:F0}ms edge {strip.Height:F0}/{strip.Width:F0} shy {ShyBy:F0} reserved {(bar == null ? 0 : reserved):F0}: " + string.Join(" ", items.Select(i => i.Sep ? "|" : i.Label + (i.App != null && Of(i.App).Count > 0 ? "*" : "")));
